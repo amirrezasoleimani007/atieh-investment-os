@@ -1,0 +1,384 @@
+import {InputError} from './xlsx.js';
+import {anchorDay,digestBytes,ir,clean,safeJson,parseDaily,valueReport,parseReference,decisionOn,referenceEvents} from './finance.js';
+const stateKey='archive/catalog-v1.json.gz';
+const srcPath=hash=>'archive/original/'+hash+'.xlsx';
+const serialized=x=>JSON.stringify(x,safeJson);
+const sortedDays=state=>Object.keys(state.days).sort();
+const activeOf=record=>record.active_id?record.versions.find(v=>v.id===record.active_id):record.versions.at(-1);
+const sameSignature=(a,b)=>Object.keys(a).length===Object.keys(b).length&&Object.keys(a).every(k=>a[k].sha256===b[k]?.sha256);
+const wireToB64=bytes=>{
+  let out='';
+  for(let i=0;i<bytes.length;i+=0x6000)out+=btoa(String.fromCharCode(...bytes.subarray(i,i+0x6000)));
+  return out;
+};
+const fromB64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+const gzip=raw=>new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer();
+
+export async function readCatalog(bucket){
+  const found=await bucket.get(stateKey);
+  if(!found)return {etag:null,state:null};
+  const json=await new Response(found.body.pipeThrough(new DecompressionStream('gzip'))).json();
+  return {etag:found.etag,state:json};
+}
+export async function saveCatalog(bucket,state,etag){
+  const condition=etag?new Headers({'If-Match':'"'+etag+'"'}):new Headers({'If-None-Match':'*'});
+  const put=await bucket.put(stateKey,await gzip(serialized(state)),{onlyIf:condition,httpMetadata:{contentType:'application/gzip'}});
+  if(put===null)throw new InputError('گزارش دیگری هم‌زمان ثبت شد. صفحه را تازه‌سازی و دوباره تلاش کنید.',409);
+}
+
+function pairLedger(rows){
+  return new Map(rows.filter(r=>r.event).map(r=>[r.event,r]));
+}
+function ledgerDifference(input,earlier,yearDay){
+  if(!earlier)return [];
+  const current=new Set([...pairLedger(input.ledger.rows)].filter(([,r])=>r.day<=yearDay).map(([k])=>k));
+  return [...earlier.keys()].filter(k=>!current.has(k)).concat([...current].filter(k=>!earlier.has(k))).sort();
+}
+async function reconciliationKey(day,diff){
+  return digestBytes(new TextEncoder().encode(JSON.stringify([day,diff])));
+}
+function recordCalculation(state,version,result){
+  const signature=serialized(result);
+  const old=version.calculations.find(c=>serialized(c.result)===signature);
+  if(old)return old.id;
+  const id=state.nextCalculation++;
+  version.calculations.push({id,computed:new Date().toISOString(),result:JSON.parse(signature)});
+  return id;
+}
+function findCalculation(day,id){
+  for(const version of day.versions){
+    const c=version.calculations.find(c=>c.id===id);
+    if(c)return {version,c};
+  }
+  return null;
+}
+function canonicalInput(data,ids){
+  return {...data,holdings:data.holdings.map(h=>({...h,key:ids.get(h.tse_id)||h.key}))};
+}
+async function recalculate(state){
+  let events=new Map(), latestLedger=null, lastDay='', blocker=null;
+  const decisions=state.decisions;
+  if(!state.baseline.historicalDividend){
+    const original=state.days[anchorDay]?.versions[0]?.calculations[0]?.result;
+    if(original?.dividend_audit)state.baseline.historicalDividend=original.dividend_audit;
+  }
+  const ids=new Map();
+  for(const day of sortedDays(state)){
+    const row=state.days[day], version=activeOf(row);
+    for(const h of version.input.holdings)if(h.tse_id&&!ids.has(h.tse_id))ids.set(h.tse_id,h.key);
+    const input=canonicalInput(version.input,ids);
+    if(day===anchorDay){
+      events=state.baseline.historicalDividend?await referenceEvents(state.baseline.historicalDividend):new Map();
+      blocker=null;latestLedger=null;
+    }
+    const diff=ledgerDifference(input,latestLedger,lastDay);
+    const reconciliation=diff.length?await reconciliationKey(day,diff):null;
+    const confirmed=reconciliation?decisionOn(decisions,reconciliation,day):null;
+    const valuation=await valueReport(day,input,state.baseline,events,decisions,ids);
+    const pending=valuation.pending;
+    if(diff.length&&!confirmed)pending.push({key:reconciliation,kind:'ledger_reconciliation',amount:0,day,
+      label:diff.length+' رکورد بخش مشترک گردش حساب با '+lastDay+' تفاوت دارد. فایل هماهنگ یا توضیح مستند ثبت کنید.'});
+    if(blocker)pending.push({key:'',kind:'dependency',amount:0,day,label:'ابتدا گزارش بازِ '+blocker+' را بررسی کنید.'});
+    if(pending.length){
+      const found=findCalculation(row,row.result_id);
+      let fallback=null;
+      if(found&&found.version!==version&&!blocker){
+        const priorInput=canonicalInput(found.version.input,ids);
+        const oldDiff=ledgerDifference(priorInput,latestLedger,lastDay);
+        const oldConfirmed=oldDiff.length?decisionOn(decisions,await reconciliationKey(day,oldDiff),day):null;
+        if(!oldDiff.length||oldConfirmed){
+          const prior=await valueReport(day,priorInput,state.baseline,events,decisions,ids);
+          if(!prior.pending.length){
+            if(oldConfirmed)prior.report.ledger_reconciliation=oldConfirmed.note;
+            fallback=recordCalculation(state,found.version,prior.report);
+          }
+        }
+      }
+      row.pending=pending;
+      row.result_id=fallback;
+      row.fallback=Boolean(fallback);
+      blocker ||= day;
+      continue;
+    }
+    if(confirmed)valuation.report.ledger_reconciliation=confirmed.note;
+    row.result_id=recordCalculation(state,version,valuation.report);
+    row.pending=[];
+    row.fallback=false;
+    events=valuation.events;
+    latestLedger=pairLedger(input.ledger.rows);
+    lastDay=day;
+  }
+}
+function apiReport(day, calc, details){
+  if(!calc)return null;
+  const {version,c}=calc;
+  // Do not transmit calculation-only fingerprint state in list views.
+  const base={...c.result,day,version:version.version,computed:c.computed,id:c.id};
+  if(!details)return {day,groups:base.groups,market:base.market};
+  return {...base,import_id:version.id,holdings:version.input.holdings.map((row,i)=>({
+    ...row,key:base.holding_keys[i]||row.key,
+  })),ledger:version.input.ledger.rows};
+}
+
+export function stateView(state,requested,rev){
+  if(!state)return {archive:[],log:[],selected:null,latest:null,initialized:false};
+  const keys=sortedDays(state).reverse();
+  const ready=keys.filter(k=>state.days[k].result_id&&(!state.days[k].pending.length||state.days[k].fallback));
+  const archive=keys.map(day=>{
+    const d=state.days[day], active=activeOf(d), published=findCalculation(d,d.result_id)?.version.id??null;
+    const versions=d.versions.slice().reverse().map(v=>({id:v.id,day,version:v.version,uploaded:v.uploaded,
+      active:v.id===active.id,files:v.files,calculations:v.calculations.slice().reverse().map(({id,computed})=>({id,computed}))}));
+    return {day,versions,pending:d.pending,import_id:active.id,result_id:d.result_id,
+      fallback:d.fallback,published_import:published};
+  });
+  const latestUpload=archive.flatMap(d=>d.versions).reduce((last,v)=>!last||v.uploaded>last.uploaded?v:last,null);
+  const result={archive,log:state.logs.slice(-10).reverse(),selected:null,latest:ready[0]||null,initialized:true,
+                latest_upload:latestUpload?{day:latestUpload.day,uploaded:latestUpload.uploaded}:null};
+  let day=requested||ready[0], found;
+  if(rev){
+    day=keys.find(k=>findCalculation(state.days[k],rev));
+    if(!day)throw new InputError('نسخه محاسبه پیدا نشد.');
+    found=findCalculation(state.days[day],rev);
+  }
+  if(!day)return result;
+  const record=state.days[day];
+  if(!record)throw new InputError('برای تاریخ انتخاب‌شده گزارشی ثبت نشده است.');
+  if(record.pending.length&&!rev)result.requested=day;
+  found ||= findCalculation(record,record.result_id);
+  if(!found)return result;
+  const previous=ready.find(k=>k<day);
+  const history=ready.filter(k=>k<day).reverse().map(k=>apiReport(k,findCalculation(state.days[k],state.days[k].result_id),false));
+  history.push(apiReport(day,found,false));
+  const macro=ready.filter(k=>k>anchorDay).reverse().map(k=>activeOf(state.days[k]).input.index[anchorDay]?.value).find(Boolean);
+  const {allocations,historicalDividend,...opening}=state.baseline;
+  return {...result,selected:apiReport(day,found,true),
+    previous:previous?apiReport(previous,findCalculation(state.days[previous],state.days[previous].result_id),true):null,
+    history,opening,macro_reference:macro,archived:Boolean(rev),fallback:record.fallback&&!rev};
+}
+export async function importDocuments(bucket,state,etag,inputs,manualDay){
+  if(!state)throw new InputError('مبنای مالی هنوز آماده نشده است.',503);
+  let body;
+  try{
+    body=await parseDaily(inputs,manualDay);
+    if(BigInt(body.raw.ledger.opening)!==BigInt(state.baseline.cash))
+      throw new InputError('مانده افتتاحیه ورودی با مانده ثابت ابتدای سال برابر نیست.');
+  }catch(error){
+    if(error instanceof InputError){
+      state.logs.push({stamp:new Date().toISOString(),message:error.message});
+      await saveCatalog(bucket,state,etag);
+    }
+    throw error;
+  }
+  const {day,files,raw,original,index}=body;
+  const record=state.days[day]??={versions:[],pending:[],fallback:false,result_id:null};
+  const repeated=record.versions.find(v=>sameSignature(v.files,files));
+  if(repeated)return {day,id:repeated.id,duplicate:true,needs_review:repeated===activeOf(record)&&Boolean(record.pending.length)};
+  const id=state.nextImport++;
+  const version={id,version:record.versions.length+1,uploaded:new Date().toISOString(),files,input:raw,calculations:[]};
+  record.versions.push(version);
+  delete record.active_id;
+  await recalculate(state);
+  await Promise.all(Object.entries(files).map(([role,meta])=>bucket.put(srcPath(meta.sha256),original[role])));
+  await bucket.put('archive/normalized-index/'+files.index.sha256+'.json.gz',await gzip(serialized(index)));
+  await saveCatalog(bucket,state,etag);
+  return {id,day,duplicate:false,needs_review:Boolean(record.pending.length)};
+}
+export async function approvals(bucket,state,etag,id,entries){
+  const day=sortedDays(state).find(k=>activeOf(state.days[k]).id===id);
+  if(!day)throw new InputError('نسخه گزارش تغییر کرده است. گزارش فعال را دوباره انتخاب کنید.');
+  const d=state.days[day];
+  const options=new Map(d.pending.filter(r=>r.key).map(r=>[r.key,r]));
+  if(d.pending.some(r=>!r.key)||!entries||!Object.keys(entries).length||!Object.keys(entries).every(k=>options.has(k)))
+    throw new InputError('اقلام انتخاب‌شده با وضعیت گزارش همخوان نیست.');
+  for(const [key,entry] of Object.entries(entries)){
+    const option=options.get(key), note=clean(entry?.note), amount=ir(entry?.amount);
+    if(note.length<5||note.length>500)throw new InputError('برای هر تأیید، دلیل مستند بین ۵ تا ۵۰۰ نویسه لازم است.');
+    if(amount<0||amount>BigInt(option.amount))throw new InputError('مبلغ تأییدشده باید بین صفر و مبلغ سند باشد.');
+    const eventDay=['deposit','withdrawal','dividend'].includes(option.kind)?option.day:day;
+    const decided={amount,note,day:eventDay,source:'تأیید کارشناس'};
+    if(option.kind==='reported_dividend'){
+      const treatment=entry.treatment||'new';
+      if(!['new','replace','ignore'].includes(treatment))throw new InputError('نوع رویداد سود نقدی را تعیین کنید.');
+      if(treatment==='ignore'&&amount!==0n)throw new InputError('برای رویداد بدون افزایش، مبلغ را صفر وارد کنید.');
+      if(treatment==='replace'&&!option.prior?.some(r=>r.event===entry.replaces))
+        throw new InputError('رویداد قبلی مورد اصلاح را انتخاب کنید.');
+      decided.treatment=treatment;
+      if(treatment==='replace')decided.replaces=entry.replaces;
+    }
+    const before=state.decisions[key];
+    state.decisions[key]=[...(Array.isArray(before)?before:before?[before]:[]),decided].sort((a,b)=>a.day.localeCompare(b.day));
+    state.approvals.push({key,import:id,stamp:new Date().toISOString(),decision:decided});
+  }
+  await recalculate(state);
+  await saveCatalog(bucket,state,etag);
+  return {day,needs_review:Boolean(d.pending.length)};
+}
+
+export function getFileMeta(state,id,role){
+  for(const day of Object.values(state.days)){
+    const version=day.versions.find(v=>v.id===id);
+    if(version)return version.files[role]||null;
+  }
+  return null;
+}
+function allFiles(state){
+  return [...new Set(Object.values(state.days).flatMap(entry=>entry.versions.flatMap(v=>Object.values(v.files).map(f=>f.sha256))))];
+}
+export async function initializeCatalog(bucket,payload){
+  if((await readCatalog(bucket)).state)throw new InputError('مبنای مالی پیش‌تر ثبت شده است.',409);
+  const {state,originals}=payload;
+  if(state?.schema!==1||!state.baseline||!state.days[anchorDay]||!originals||typeof originals!=='object')
+    throw new InputError('پشتیبان یا مبنای مالی معتبر نیست.');
+  const restored=stateView(state);
+  if(!restored.latest||!restored.selected)throw new InputError('گزارش معتبری در پشتیبان یافت نشد.');
+  for(const hash of allFiles(state)){
+    if(!/^[a-f0-9]{64}$/.test(hash)||typeof originals[hash]!=='string')
+      throw new InputError('پشتیبان فاقد یکی از فایل‌های اصلی است.');
+    const bytes=fromB64(originals[hash]);
+    if(await digestBytes(bytes)!==hash)throw new InputError('کنترل یکپارچگی فایل پشتیبان ناموفق بود.');
+    await bucket.put(srcPath(hash),bytes);
+  }
+  for(const [hash,index] of Object.entries(payload.indexes||{})){
+    if(/^[a-f0-9]{64}$/.test(hash)&&Object.hasOwn(originals,hash))
+      await bucket.put('archive/normalized-index/'+hash+'.json.gz',await gzip(serialized(index)));
+  }
+  if(payload.openingIndex)await publishIndex(bucket,payload.openingIndex);
+  await saveCatalog(bucket,state,null);
+  return {initialized:true,latest:restored.latest,days:restored.archive.length};
+}
+export function backupStream(bucket,state){
+  const encode=new TextEncoder();
+  async function* chunks(){
+    yield encode.encode('{"state":'+serialized(state)+',"originals":{');
+    let first=true;
+    for(const hash of allFiles(state)){
+      const f=await bucket.get(srcPath(hash));
+      if(!f)throw new Error('Missing archived workbook');
+      const chunk=wireToB64(new Uint8Array(await f.arrayBuffer()));
+      yield encode.encode((first?'':',')+JSON.stringify(hash)+':'+JSON.stringify(chunk));
+      first=false;
+    }
+    yield encode.encode('},"indexes":{');
+    first=true;
+    const indexHashes=new Set(Object.values(state.days).flatMap(d=>d.versions.map(v=>v.files.index?.sha256)).filter(Boolean));
+    for(const hash of indexHashes){
+      const index=await readIndexObject(bucket,normalizedIndexPath(hash));
+      if(!index)continue;
+      yield encode.encode((first?'':',')+JSON.stringify(hash)+':'+serialized(index));
+      first=false;
+    }
+    const openingIndex=await readIndexObject(bucket,openingIndexKey);
+    yield encode.encode('},"openingIndex":'+serialized(openingIndex)+'}');
+  }
+  const iterator=chunks();
+  return new ReadableStream({
+    async pull(controller){
+      try{
+        const next=await iterator.next();
+        if(next.done)controller.close();else controller.enqueue(next.value);
+      }catch(error){controller.error(error);}
+    },
+    cancel(){return iterator.return();}
+  }).pipeThrough(new CompressionStream('gzip'));
+}
+
+export async function registerReference(bucket,file){
+  const imported=await parseReference(file);
+  const now=new Date().toISOString();
+  const sha256=await digestBytes(file.bytes);
+  const calc={id:1,computed:now,result:imported.result};
+  const v={id:1,version:1,uploaded:now,input:imported.data,calculations:[calc],
+    files:{reference:{name:file.name,sha256,bytes:file.bytes.byteLength}}};
+  const catalog={schema:1,baseline:{...imported.initial,historicalDividend:imported.result.dividend_audit},days:{
+    [imported.day]:{versions:[v],result_id:calc.id,pending:[],fallback:false},
+  },decisions:{},approvals:[],logs:[],nextImport:2,nextCalculation:2};
+  await bucket.put(srcPath(sha256),file.bytes);
+  await saveCatalog(bucket,catalog,null);
+  return {day:imported.day,selected:calc.id};
+}
+
+const openingIndexKey='archive/opening-index.json.gz';
+const normalizedIndexPath=hash=>'archive/normalized-index/'+hash+'.json.gz';
+async function readIndexObject(bucket,path){
+  const found=await bucket.get(path);
+  return found?await new Response(found.body.pipeThrough(new DecompressionStream('gzip'))).json():null;
+}
+export async function publishIndex(bucket,index,key=openingIndexKey){
+  if(index&&Object.keys(index).length)await bucket.put(key,await gzip(serialized(index)));
+}
+export async function marketSeries(bucket,state,day,revision){
+  if(!state)return [];
+  const selected=stateView(state,day,revision)?.selected;
+  if(!selected)return [];
+  const meta=getFileMeta(state,selected.import_id,'index');
+  const chartIndex=(meta?await readIndexObject(bucket,normalizedIndexPath(meta.sha256)):null)||
+    await readIndexObject(bucket,openingIndexKey)||{};
+  return Object.entries(chartIndex)
+    .filter(([date])=>date.startsWith('1405/')&&date<=selected.day)
+    .sort(([x],[y])=>x.localeCompare(y))
+    .map(([day,row])=>({day,market:Number(row.value)/Number(state.baseline.index)-1}));
+}
+export function backupPreview(payload,state){
+  const entries=payload?.state;
+  if(entries?.schema!==1||!entries.days||!entries.baseline||!payload.originals)
+    throw new InputError('ساختار نسخه پشتیبان نبض سرمایه معتبر نیست.');
+  if(entries.baseline.date!==state.baseline.date||String(entries.baseline.index)!==String(state.baseline.index)||
+      String(entries.baseline.cash)!==String(state.baseline.cash))
+    throw new InputError('مبنای نسخه پشتیبان با سال مالی فعال یکسان نیست.');
+  let count=0,days=0;
+  for(const [day,incoming] of Object.entries(entries.days)){
+    if(!/^1405\/\d{2}\/\d{2}$/.test(day)||!Array.isArray(incoming.versions))
+      throw new InputError('در نسخه پشتیبان، تاریخ یا نسخه گزارش نامعتبر است.');
+    const fresh=incoming.versions.filter(v=>!state.days[day]?.versions.some(old=>sameSignature(old.files,v.files)));
+    count+=fresh.length;
+    if(fresh.length)days++;
+  }
+  return {count,days,files:allFiles(entries).length};
+}
+export async function mergeArchive(bucket,state,etag,payload){
+  const summary=backupPreview(payload,state);
+  const archives=payload.state;
+  if(!summary.count)return summary;
+  // Validate all archival files before publishing a merged catalog.
+  const verified=new Map();
+  for(const hash of allFiles(archives)){
+    if(!/^[a-f0-9]{64}$/.test(hash)||typeof payload.originals[hash]!=='string')
+      throw new InputError('نسخه پشتیبان فاقد یکی از فایل‌های اصلی است.');
+    const bytes=fromB64(payload.originals[hash]);
+    if(await digestBytes(bytes)!==hash)throw new InputError('کنترل یکپارچگی فایل پشتیبان ناموفق بود.');
+    verified.set(hash,bytes);
+  }
+  const relink=new Map();
+  for(const [day,old] of Object.entries(archives.days).sort(([a],[b])=>a.localeCompare(b))){
+    const current=state.days[day]??={versions:[],pending:[],fallback:false,result_id:null};
+    const originalActive=activeOf(current);
+    for(const v of old.versions){
+      const known=current.versions.find(item=>sameSignature(item.files,v.files));
+      if(known){relink.set(v.id,known.id);continue;}
+      const id=state.nextImport++;
+      relink.set(v.id,id);
+      const calculations=v.calculations.map(c=>({...c,id:state.nextCalculation++}));
+      const restored={...v,id,version:current.versions.length+1,calculations};
+      current.versions.push(restored);
+    }
+    // A restore retains whichever version was active before the merge.
+    if(originalActive&&activeOf(current)!==originalActive)current.active_id=originalActive.id;
+  }
+  const fingerprint=a=>[a.key,a.stamp,a.decision.day,String(a.decision.amount),a.decision.note].join('|');
+  const existing=new Set(state.approvals.map(fingerprint));
+  for(const a of archives.approvals||[]){
+    if(existing.has(fingerprint(a)))continue;
+    const prev=state.decisions[a.key];
+    const existingDecisions=Array.isArray(prev)?prev:prev?[prev]:[];
+    // Existing published approvals win if the backup disagrees for the same date.
+    if(!existingDecisions.some(d=>d.day===a.decision.day))
+      state.decisions[a.key]=[...existingDecisions,a.decision].sort((a,b)=>a.day.localeCompare(b.day));
+    state.approvals.push({...a,import:relink.get(a.import)??null});
+  }
+  await recalculate(state);
+  for(const [hash,bytes] of verified)await bucket.put(srcPath(hash),bytes);
+  for(const [hash,index] of Object.entries(payload.indexes||{}))
+    if(verified.has(hash))await publishIndex(bucket,index,normalizedIndexPath(hash));
+  await saveCatalog(bucket,state,etag);
+  return summary;
+}
