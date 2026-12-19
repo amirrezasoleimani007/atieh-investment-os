@@ -54,7 +54,7 @@ const ledgerKinds={opening:'سند افتتاحیه',carry:'نقل از قبل',
 let state, page='performance', mode='rate', bridgeGroup=0, portfolioFilter=null, showHistory=false;
 let sortKey='value', sortDir=-1, search='', busy=false, noticeTimer, requestId=0;
 const staged=new Map(), slotErrors=new Map(), marketCache=new Map();
-let verifying=0, manualDate='', archiveFilter='', drawerTrigger, expectedRole=null;
+let verifying=0, manualDate='', dateEdited=false, importIssue='', archiveFilter='', drawerTrigger, expectedRole=null;
 const dailySlots=['portfolio','ledger','index'];
 const slotHelp={portfolio:'موجودی و خالص ارزش فروش',ledger:'گردش تجمعی از ابتدای سال',index:'تاریخچه واقعی شاخص کل'};
 const reduced=matchMedia('(prefers-reduced-motion: reduce)');
@@ -158,7 +158,7 @@ function render(){
   if(state.recovery&&typeof renderRecovery==='function'){renderRecovery();return;}
   if (!state.selected){
     if(!state.initialized){
-      $('content').innerHTML=`<section class="welcome"><div><p>نبض سرمایه  ·  ۲٫۲</p><h2>پایش سبدهای سرمایه‌گذاری</h2>
+      $('content').innerHTML=`<section class="welcome"><div><p>نبض سرمایه  ·  ۲٫۲٫۱</p><h2>پایش سبدهای سرمایه‌گذاری</h2>
       <p>برای شروع، پشتیبان نبض سرمایه یا فایل مبنا را یک بار در مرکز داده باز کنید. پس از آن برای هر گزارش فقط سه فایل روزانه لازم است.</p>
       <div class="actions"><a class="primary" href="#data">راه‌اندازی و بازیابی</a><a class="button" href="?demo=1#${page==='portfolio'?'portfolio':'performance'}">مشاهده داشبورد نمونه</a></div></div>
       <svg viewBox="0 0 360 172" aria-hidden="true"><path d="M8 40H350M8 85H350M8 130H350" stroke="#38516b"/><g stroke-width="3" fill="none" stroke-linejoin="round"><path stroke="#70d8bd" d="M8 150L60 100L110 113L160 65L213 80L270 30L310 48L350 14"/><path stroke="#9abfe6" d="M8 150L60 137L110 140L160 104L213 118L270 82L310 95L350 59"/></g></svg></section>`;
@@ -566,7 +566,7 @@ function symbolDetails(row){
 }
 function renderInitialConfig(){
   $('content').innerHTML=`<section class="panel setup-panel"><div class="panel-heading"><div><h2>راه‌اندازی مبنای سال ۱۴۰۵</h2>
-  <p>پس از این مرحله، ثبت هر گزارش با سه فایل روزانه انجام می‌شود.</p></div></div>
+  <p>این مرحله فقط یک بار در هر مرورگر لازم است. پس از ثبت مبنا یا بازیابی پشتیبان، سه فایل روزانه کافی است.</p></div></div>
   <form id="referenceForm"><div class="drop"><span class="drop-icon">${icon('upload')}</span>
   <label for="referenceFile"><strong>فایل مرجع وضعیت پرتفوی بورسی ۲۲ آذر ۱۴۰۵</strong></label>
   <input id="referenceFile" type="file" class="field" accept=".xlsx" required>
@@ -598,12 +598,12 @@ function renderData(){
   const target=state.archive.find(row=>row.day===(state.requested||state.selected?.day));
   const pendingCount=state.archive.filter(row=>row.pending.length).length;
   $('content').innerHTML=`<section class="panel ingest"><div class="panel-heading"><div><h2>ثبت گزارش روزانه</h2>
-    <p>سه خروجی XLSX را با هم یا جداگانه اضافه کنید.</p></div><div class="status light" id="stepStatus"></div></div>
+    <p>پرتفوی پیشرفته، گزارش حسابداری و فایل شاخص را وارد کنید و تاریخ گزارش را انتخاب کنید.</p></div><div class="status light" id="stepStatus"></div></div>
     <div id="drop" class="upload-zone">
     <div id="slots" class="upload-slots"></div>
     <input id="upload" type="file" accept=".xlsx" multiple hidden><div class="upload-controls">
     <button class="button" id="pickFiles">${icon('upload')} انتخاب فایل‌ها</button>
-    <div id="manualDate" class="manual-date" hidden>
+    <div id="manualDate" class="manual-date">
       <label for="manualMonth">تاریخ گزارش</label><select class="field" id="manualDay" aria-label="روز"><option value="">روز</option>${Array.from({length:31},(_,i)=>`<option value="${i+1}">${number(i+1)}</option>`).join('')}</select>
       <select class="field" id="manualMonth" aria-label="ماه"><option value="">ماه</option>${months.map((m,i)=>`<option value="${i+1}">${m}</option>`).join('')}</select><span>۱۴۰۵</span></div>
     <button class="primary" id="submitFiles" disabled>محاسبه و مشاهده گزارش</button></div>
@@ -628,6 +628,7 @@ function renderData(){
   $('submitFiles').onclick=action(submitFiles);
   if(manualDate){const [,m,d]=manualDate.split('/').map(Number);$('manualMonth').value=m;$('manualDay').value=d;}
   for(const name of ['manualDay','manualMonth'])$(name).onchange=()=>{
+    dateEdited=true;importIssue='';
     const m=$('manualMonth').value,d=$('manualDay').value;
     manualDate=m&&d?`1405/${m.padStart(2,'0')}/${d.padStart(2,'0')}`:'';
     showStaged();
@@ -670,7 +671,7 @@ async function stageFiles(files,expected){
   if(files.length>3||files.some(r=>!r.name.toLowerCase().endsWith('.xlsx')||r.size>8*1024*1024)){
     toast('حداکثر سه فایل XLSX تا ۸ مگابایت برای هر فایل انتخاب کنید.',true);return;
   }
-  verifying++;
+  verifying++;importIssue='';
   if(expected)slotErrors.delete(expected);
   showStaged();
   const data=new FormData();
@@ -682,14 +683,21 @@ async function stageFiles(files,expected){
       if(c.error||expected&&c.role!==expected){
         const error=c.error||'نوع فایل با این جایگاه مطابقت ندارد.';
         if(expected)slotErrors.set(expected,error);
-        toast(c.name+' · '+error,true);
+        importIssue=c.name+' · '+error;toast(importIssue,true);
         continue;
       }
       staged.set(c.role,{file,day:c.day});
       slotErrors.delete(c.role);
     }
-  }catch(error){toast(error.message,true);}
-  finally{verifying--;showStaged();}
+  }catch(error){importIssue=error.message;toast(error.message,true);}
+  finally{verifying--;syncReportDate();showStaged();}
+}
+function syncReportDate(){
+  if(dateEdited||!$('manualDay'))return;
+  const known=['portfolio','ledger'].map(role=>staged.get(role)?.day).filter(Boolean);
+  manualDate=new Set(known).size===1?known[0]:'';
+  const [,m,d]=manualDate.split('/').map(Number);
+  $('manualMonth').value=m||'';$('manualDay').value=d||'';
 }
 function showStaged(){
   if(!$('submitFiles'))return;
@@ -706,44 +714,47 @@ function showStaged(){
       ${chosen?`<button type="button" data-remove="${r}" class="text-button" ${busy?'disabled':''}>برداشتن</button>`:''}</div></div>`;
   }).join('');
   prev.querySelectorAll('[data-pick]').forEach(n=>n.onclick=()=>{expectedRole=n.dataset.pick;$('upload').click();});
-  prev.querySelectorAll('[data-remove]').forEach(n=>n.onclick=()=>{staged.delete(n.dataset.remove);slotErrors.delete(n.dataset.remove);showStaged();});
+  prev.querySelectorAll('[data-remove]').forEach(n=>n.onclick=()=>{staged.delete(n.dataset.remove);slotErrors.delete(n.dataset.remove);importIssue='';syncReportDate();showStaged();});
   const p=staged.get('portfolio'),a=staged.get('ledger');
-  const needsDate=Boolean(p&&a&&(!p.day||!a.day));
-  const known=p?.day||a?.day;
-  const inconsistent=Boolean(p?.day&&a?.day&&p.day!==a.day||needsDate&&known&&manualDate&&known!==manualDate);
-  $('manualDate').hidden=!needsDate;
-  $('submitFiles').disabled=busy||verifying>0||staged.size!==3||needsDate&&!manualDate||inconsistent;
+  const known=[p?.day,a?.day].filter(Boolean);
+  const mismatch=new Set(known).size>1||Boolean(manualDate&&known.some(d=>d!==manualDate));
+  const parts=manualDate.split('/').map(Number),m=parts[1],d=parts[2];
+  const invalidDate=Boolean(manualDate&&(!m||m>12||!d||d>(m<=6?31:m===12?29:30)));
+  $('manualDate').hidden=false;
+  $('submitFiles').disabled=busy||verifying>0||staged.size!==3||!manualDate||mismatch||invalidDate;
   $('pickFiles').disabled=busy;
   $('stepStatus').textContent=number(staged.size)+' از ۳ فایل';
-  $('progress').className=inconsistent?'negative small':'subtle small';
+  $('progress').className=mismatch||invalidDate||importIssue?'negative small':'subtle small';
   $('progress').textContent=busy?'در حال محاسبه و ذخیره گزارش…':verifying?'فایل دریافت شد و در حال اعتبارسنجی است…':
-    inconsistent?'تاریخ پرتفوی و حسابداری باید یکسان باشد.':needsDate?'تاریخ گزارش را مطابق تاریخ فایل‌ها انتخاب کنید.':
-    staged.size===3?'سه فایل آماده پردازش هستند.':'فرمت XLSX · حداکثر ۸ مگابایت برای هر فایل';
+    mismatch?'تاریخ انتخابی با تاریخ درج‌شده در فایل‌های پرتفوی و حسابداری مطابقت ندارد.':invalidDate?'روز انتخاب‌شده برای این ماه معتبر نیست.':importIssue||(!manualDate?'تاریخ گزارش را انتخاب کنید.':
+    staged.size===3?'سه فایل آماده پردازش هستند. تاریخ گزارش: '+date(manualDate):'فرمت XLSX · حداکثر ۸ مگابایت برای هر فایل');
 }
 async function submitFiles(){
-  if(busy||staged.size!==3)return;
+  if(busy||staged.size!==3||!manualDate||$('submitFiles').disabled)return;
+  importIssue='';
   busy=true;
   const data=new FormData();
   staged.forEach(item=>data.append('files',item.file));
-  if(!$('manualDate').hidden&&manualDate)data.append('day',manualDate);
+  if(manualDate)data.append('day',manualDate);
   showStaged();
   try{
     const out=await api('/api/import',{method:'POST',body:data});
-    staged.clear();slotErrors.clear();manualDate='';
+    staged.clear();slotErrors.clear();manualDate='';dateEdited=false;
     if(out.duplicate){
-      await load({basis:evaluationBasis!=='year'&&out.day<evaluationBasis?'year':evaluationBasis,day:out.day});
-      toast('این مجموعه فایل قبلاً ثبت شده است.');
+      await load({basis:'year',day:out.day});
+      if(!out.needs_review)setPage('performance');
+      toast(out.needs_review?'این گزارش قبلاً ثبت شده و در انتظار بررسی است.':'گزارش موجود باز شد. فایل تکراری ثبت نشد.');
     }else if(out.needs_review){
-      await load({basis:evaluationBasis!=='year'&&out.day<evaluationBasis?'year':evaluationBasis,day:out.day});
+      await load({basis:'year',day:out.day});
       toast('فایل‌ها بایگانی شدند. گزارش برای بررسی در دسترس است.');
     }else{
-      await load({basis:evaluationBasis!=='year'&&out.day<evaluationBasis?'year':evaluationBasis,day:out.day});
+      await load({basis:'year',day:out.day});
       setPage('performance');
       toast('گزارش '+date(out.day)+' ثبت شد.');
     }
   }catch(error){
     if(error.info?.role)slotErrors.set(error.info.role,error.message);
-    toast((error.info?.file?error.info.file+' · ':'')+error.message,true);
+    importIssue=(error.info?.file?error.info.file+' · ':'')+error.message;toast(importIssue,true);
   }finally{busy=false;showStaged();}
 }
 async function restorePreview(file){
@@ -799,7 +810,7 @@ function review(row){
     const entries=Object.fromEntries(items.map(r=>[r.key,{amount:fd.get('amount-'+r.key),note:fd.get('note-'+r.key),treatment:fd.get('treatment-'+r.key),replaces:fd.get('replaces-'+r.key)}]));
     const out=await api('/api/approve/'+row.import_id,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(entries)});
     $('drawer').close();
-    await load({basis:evaluationBasis!=='year'&&out.day<evaluationBasis?'year':evaluationBasis,day:out.day});
+    await load({basis:'year',day:out.day});
     if(!out.needs_review)setPage('performance');
     toast('نتیجه بررسی ثبت شد.');
   });
