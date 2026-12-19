@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#111f2e">
+  <title>نبض سرمایه | CAPITAL PULSE</title>
+  <link rel="preload" href="/assets/fonts/Vazirmatn-Variable.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/assets/style.css">
+  <script src="/assets/app.js" type="module"></script>
+</head>
+<body>
+  <div id="toast" role="status" aria-live="polite" hidden></div>
+  <main id="login" class="login" hidden>
+    <section class="signin">
+      <div class="brand signin-brand"><i class="brandmark" data-icon="pulse"></i><div><b>نبض سرمایه</b><small>آتیه فولاد نقش جهان</small></div></div>
+      <h1>ورود به نبض سرمایه</h1>
+      <form id="loginForm">
+        <button class="primary" type="submit">ورود با حساب ChatGPT</button>
+      </form>
+    </section>
+  </main>
+  <div id="app" hidden>
+    <header class="top">
+      <div class="top-inner">
+        <a class="brand dock-brand" href="#performance" aria-label="نبض سرمایه، نمای عملکرد"><i class="brandmark" data-icon="pulse"></i><span>نبض سرمایه</span></a>
+        <nav aria-label="بخش‌های سامانه">
+          <a data-nav="performance" href="#performance" title="نمای عملکرد"><i data-icon="trend"></i><span>عملکرد</span></a>
+          <a data-nav="portfolio" href="#portfolio" title="ساختار پرتفوی"><i data-icon="pie"></i><span>پرتفوی</span></a>
+          <a data-nav="data" href="#data" title="مرکز داده"><i data-icon="layers"></i><span>مرکز داده</span></a>
+        </nav>
+        <div class="rail-foot"><button id="logout" class="icon-button" aria-label="خروج از سامانه" title="خروج از سامانه"><i data-icon="exit"></i></button></div>
+      </div>
+    </header>
+    <main id="workspace">
+      <div class="pagehead">
+        <div><div class="brand-line"><span>نبض سرمایه</span><i></i><span lang="en" dir="ltr">CAPITAL PULSE</span></div><h1 id="pageTitle"></h1><p id="pageIntro"></p></div>
+        <div class="page-actions">
+          <button id="method" class="button secondary"><i data-icon="info"></i>روش محاسبه</button>
+          <label class="period"><i data-icon="calendar"></i><span class="sr">تاریخ گزارش</span><select id="dateSelect"></select></label>
+        </div>
+      </div>
+      <div id="evaluationBar" class="evaluation-bar" hidden></div>
+      <div id="content" class="page-content"></div>
+      <footer><span>نبض سرمایه ۲٫۲ · آتیه فولاد نقش جهان</span><span id="footerPolicy"></span></footer>
+    </main>
+  </div>
+  <dialog id="drawer" aria-labelledby="drawerTitle"><div class="drawer-header"><h2 id="drawerTitle"></h2><button class="icon-button" id="closeDrawer" aria-label="بستن"><i data-icon="close"></i></button></div><div id="drawerBody"></div></dialog>
+</body>
+</html>
