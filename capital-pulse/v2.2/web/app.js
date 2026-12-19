@@ -54,7 +54,7 @@ const ledgerKinds={opening:'سند افتتاحیه',carry:'نقل از قبل',
 let state, page='performance', mode='rate', bridgeGroup=0, portfolioFilter=null, showHistory=false;
 let sortKey='value', sortDir=-1, search='', busy=false, noticeTimer, requestId=0;
 const staged=new Map(), slotErrors=new Map(), marketCache=new Map();
-let verifying=0, manualDate='', dateEdited=false, importIssue='', archiveFilter='', drawerTrigger, expectedRole=null;
+let verifying=0, manualDate='', chosenMonth='', chosenDay='', importIssue='', archiveFilter='', drawerTrigger, expectedRole=null;
 const dailySlots=['portfolio','ledger','index'];
 const slotHelp={portfolio:'موجودی و خالص ارزش فروش',ledger:'گردش تجمعی از ابتدای سال',index:'تاریخچه واقعی شاخص کل'};
 const reduced=matchMedia('(prefers-reduced-motion: reduce)');
@@ -118,10 +118,11 @@ function header(){
     if(active)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');
   });
   const selected=state.selected?.day || state.requested || state.latest;
-  $('dateSelect').innerHTML=state.archive.length?state.archive.map(day=>`<option value="${day.day}" ${day.day===selected?'selected':''}>
-    ${date(day.day)}${day.day===state.latest?' · آخرین معتبر':''}${day.pending.length?' · در بررسی':''}</option>`).join(''):
-    '<option>بدون گزارش ثبت‌شده</option>';
-  $('dateSelect').disabled=!state.archive.length;
+  const reportOptions=state.archive.map(day=>`<option value="${day.day}" ${day.day===selected?'selected':''}>
+    ${date(day.day)}${day.day===state.latest?' · آخرین معتبر':''}${day.pending.length?' · در بررسی':''}</option>`).join('');
+  $('dateSelect').innerHTML=(reportOptions||'<option value="" disabled>بدون گزارش ثبت‌شده</option>')+'<option value="new">ثبت گزارش تاریخ دلخواه…</option>';
+  $('dateSelect').value=page==='data'?'new':(selected||'');
+  $('dateSelect').disabled=false;
   $('method').hidden=!state.opening;
   $('footerPolicy').textContent=state.selected?.policy||'سال مالی ۱۴۰۵';
   evaluationHeader();
@@ -169,7 +170,7 @@ function render(){
   if(state.recovery&&typeof renderRecovery==='function'){renderRecovery();return;}
   if (!state.selected){
     if(!state.initialized){
-      $('content').innerHTML='<section class="empty"><h2>راه‌اندازی نبض سرمایه</h2><p>برای شروع، فایل اکسل مرجع ۲۲ آذر ۱۴۰۵ را در مرکز داده ثبت کنید.</p><a class="primary" href="#data">ثبت فایل مرجع</a></section>';
+      $('content').innerHTML='<section class="empty"><h2>راه‌اندازی نبض سرمایه</h2><p>تاریخ گزارش را انتخاب کنید و سه فایل روزانه را در مرکز داده وارد کنید. مبنای سال مالی فقط یک بار ثبت می‌شود.</p><a class="primary" href="#data">ثبت فایل مرجع</a></section>';
     }else{
       $('content').innerHTML=`<section class="empty"><h2>${state.requested?'گزارش در انتظار بررسی':'گزارش معتبری در دسترس نیست'}</h2><p>${state.requested?'جزئیات گزارش را در مرکز داده بررسی کنید.':'پس از ثبت منابع، گزارش در این بخش نمایش داده می‌شود.'}</p><a class="primary" href="#data">مرکز داده</a></section>`;
     }
@@ -573,13 +574,13 @@ function symbolDetails(row){
     `<div class="summary-line"><span>${label}</span><strong>${bdi(k==='tse_id'?r[k]:typeof r[k]==='string'&&r[k].includes('.')?number(Number(r[k]),2):rial(r[k]))}</strong></div>`).join('')}</section>`).join('')}`);
 }
 function renderInitialConfig(){
-  $('content').innerHTML=`<section class="panel setup-panel"><div class="panel-heading"><div><h2>راه‌اندازی مبنای سال ۱۴۰۵</h2>
-  <p>این مرحله فقط یک بار در هر مرورگر لازم است. پس از ثبت مبنا یا بازیابی پشتیبان، سه فایل روزانه کافی است.</p></div></div>
+  document.querySelector('.ingest').insertAdjacentHTML('afterend',`<section class="panel setup-panel" id="baselineSetup"><div class="panel-heading"><div><h2>راه‌اندازی مبنای سال ۱۴۰۵</h2>
+  <p>فقط برای اولین راه‌اندازی لازم است. این مبنای مالی مستقل از تاریخ گزارش روزانه انتخابی شماست.</p></div></div>
   <form id="referenceForm"><div class="drop"><span class="drop-icon">${icon('upload')}</span>
-  <label for="referenceFile"><strong>فایل مرجع وضعیت پرتفوی بورسی ۲۲ آذر ۱۴۰۵</strong></label>
+  <label for="referenceFile"><strong>اکسل مرجع اولیه (وضعیت پرتفوی بورسی ۲۲ آذر ۱۴۰۵)</strong></label>
   <input id="referenceFile" type="file" class="field" accept=".xlsx" required>
-  <button class="primary" type="submit">ثبت مبنا و مشاهده گزارش ۲۲ آذر</button>
-  <p id="referenceStatus" class="subtle small" role="status">خروجی اصلی اکسل با شیت‌های ابتدا، انتها، گردش حساب، واریز و برداشت و محاسبات</p></div></form></section>`;
+  <button class="primary" type="submit">ثبت مبنای مالی</button>
+  <p id="referenceStatus" class="subtle small" role="status">خروجی اصلی اکسل با شیت‌های ابتدا، انتها، گردش حساب، واریز و برداشت و محاسبات</p></div></form></section>`);
   $('referenceForm').onsubmit=async ev=>{
     ev.preventDefault();
     const file=$('referenceFile').files[0], status=$('referenceStatus');
@@ -593,31 +594,31 @@ function renderInitialConfig(){
     status.className='subtle small';status.textContent='در حال تطبیق اسناد و محاسبات فایل مرجع…';
     try{
       const result=await api('/api/reference',{method:'POST',body:form});
-      await load({basis:'year',day:result.day});setPage('performance');toast('مبنای مالی و گزارش ۲۲ آذر ثبت شد.');
+      await load({basis:'year'});setPage('data');toast('مبنای مالی ثبت شد. تاریخ و فایل‌های گزارش روزانه را تکمیل کنید.');
     }catch(error){status.className='negative small';status.textContent=error.message;}
     finally{button.disabled=false;}
   };
 }
 function renderData(){
-  if(!state.initialized){renderInitialConfig();return;}
   const target=state.archive.find(row=>row.day===(state.requested||state.selected?.day));
   const pendingCount=state.archive.filter(row=>row.pending.length).length;
   $('content').innerHTML=`<section class="panel ingest"><div class="panel-heading"><div><h2>ثبت گزارش روزانه</h2>
-    <p>پرتفوی پیشرفته، گزارش حسابداری و فایل شاخص را وارد کنید و تاریخ گزارش را انتخاب کنید.</p></div><div class="status light" id="stepStatus"></div></div>
+    <p>ابتدا تاریخ گزارش دلخواه را انتخاب کنید؛ سپس پرتفوی پیشرفته، گزارش حسابداری و فایل شاخص همان دوره را وارد کنید.</p></div><div class="status light" id="stepStatus"></div></div>
+    <div id="manualDate" class="manual-date report-date-field">
+      <label for="manualMonth">تاریخ گزارش انتخابی شما</label><select class="field" id="manualDay" aria-label="روز"><option value="">روز</option>${Array.from({length:31},(_,i)=>`<option value="${i+1}">${number(i+1)}</option>`).join('')}</select>
+      <select class="field" id="manualMonth" aria-label="ماه"><option value="">ماه</option>${months.map((m,i)=>`<option value="${i+1}">${m}</option>`).join('')}</select><span>۱۴۰۵</span></div>
     <div id="drop" class="upload-zone">
     <div id="slots" class="upload-slots"></div>
     <input id="upload" type="file" accept=".xlsx" multiple hidden><div class="upload-controls">
     <button class="button" id="pickFiles">${icon('upload')} انتخاب فایل‌ها</button>
-    <div id="manualDate" class="manual-date">
-      <label for="manualMonth">تاریخ گزارش</label><select class="field" id="manualDay" aria-label="روز"><option value="">روز</option>${Array.from({length:31},(_,i)=>`<option value="${i+1}">${number(i+1)}</option>`).join('')}</select>
-      <select class="field" id="manualMonth" aria-label="ماه"><option value="">ماه</option>${months.map((m,i)=>`<option value="${i+1}">${m}</option>`).join('')}</select><span>۱۴۰۵</span></div>
+
     <button class="primary" id="submitFiles" disabled>محاسبه و مشاهده گزارش</button></div>
     <p id="progress" class="subtle small" role="status"></p></div></section>
     <div class="archive-tools panel"><div><h2>تاریخچه و پشتیبان</h2><p class="subtle small">${number(state.archive.length)} تاریخ ثبت‌شده · ${number(pendingCount)} گزارش در انتظار بررسی</p></div>
       <div class="archive-status"><span>آخرین گزارش معتبر <b>${date(state.latest)}</b></span>
        <span>آخرین ورودی <b>${state.latest_upload?date(state.latest_upload.day):'—'}</b></span>
-       <span>تاریخ انتخاب‌شده <b>${date(state.selected?.day||state.requested)}</b></span></div>
-       <div class="actions"><a class="button" href="/api/backup">${icon('download')} دریافت پشتیبان</a>
+       <span>گزارش بازشده از آرشیو <b>${date(state.selected?.day||state.requested)}</b></span></div>
+       <div class="actions">${state.initialized?'<a class="button" href="/api/backup">دریافت پشتیبان</a>':''}
        <button class="button" id="pickRestore">بازیابی پشتیبان</button><input id="restoreFile" type="file" accept=".gz" hidden>
        <button id="recentErrors" class="button">سوابق خطاها</button></div></div>
     <section class="panel archive-table"><div class="panel-heading"><h2>آرشیو گزارش‌ها</h2>
@@ -631,10 +632,10 @@ function renderData(){
   drop.addEventListener('dragleave',e=>{if(!drop.contains(e.relatedTarget))drop.classList.remove('is-over');});
   drop.addEventListener('drop',e=>{e.preventDefault();drop.classList.remove('is-over');if(!busy)stageFiles(Array.from(e.dataTransfer.files));});
   $('submitFiles').onclick=action(submitFiles);
-  if(manualDate){const [,m,d]=manualDate.split('/').map(Number);$('manualMonth').value=m;$('manualDay').value=d;}
+  $('manualMonth').value=chosenMonth;$('manualDay').value=chosenDay;
   for(const name of ['manualDay','manualMonth'])$(name).onchange=()=>{
-    dateEdited=true;importIssue='';
-    const m=$('manualMonth').value,d=$('manualDay').value;
+    importIssue='';
+    const m=chosenMonth=$('manualMonth').value,d=chosenDay=$('manualDay').value;
     manualDate=m&&d?`1405/${m.padStart(2,'0')}/${d.padStart(2,'0')}`:'';
     showStaged();
   };
@@ -644,6 +645,7 @@ function renderData(){
     `<div class="review-entry"><small class="subtle">${esc(localStamp(r.stamp))}</small><p>${esc(r.message)}</p></div>`).join(''):
     '<p class="inline-note">در حال حاضر خطایی ثبت نشده است.</p>');
   $('archiveFilter').oninput=e=>{archiveFilter=e.target.value;renderArchive();};
+  if(!state.initialized){renderInitialConfig();}
   renderArchive();
   showStaged();
   if(target?.pending.length&&state.requested&&!$('drawer').open)review(target);
@@ -695,14 +697,7 @@ async function stageFiles(files,expected){
       slotErrors.delete(c.role);
     }
   }catch(error){importIssue=error.message;toast(error.message,true);}
-  finally{verifying--;syncReportDate();showStaged();}
-}
-function syncReportDate(){
-  if(dateEdited||!$('manualDay'))return;
-  const known=['portfolio','ledger'].map(role=>staged.get(role)?.day).filter(Boolean);
-  manualDate=new Set(known).size===1?known[0]:'';
-  const [,m,d]=manualDate.split('/').map(Number);
-  $('manualMonth').value=m||'';$('manualDay').value=d||'';
+  finally{verifying--;showStaged();}
 }
 function showStaged(){
   if(!$('submitFiles'))return;
@@ -719,20 +714,20 @@ function showStaged(){
       ${chosen?`<button type="button" data-remove="${r}" class="text-button" ${busy?'disabled':''}>برداشتن</button>`:''}</div></div>`;
   }).join('');
   prev.querySelectorAll('[data-pick]').forEach(n=>n.onclick=()=>{expectedRole=n.dataset.pick;$('upload').click();});
-  prev.querySelectorAll('[data-remove]').forEach(n=>n.onclick=()=>{staged.delete(n.dataset.remove);slotErrors.delete(n.dataset.remove);importIssue='';syncReportDate();showStaged();});
+  prev.querySelectorAll('[data-remove]').forEach(n=>n.onclick=()=>{staged.delete(n.dataset.remove);slotErrors.delete(n.dataset.remove);importIssue='';showStaged();});
   const p=staged.get('portfolio'),a=staged.get('ledger');
   const known=[p?.day,a?.day].filter(Boolean);
   const mismatch=new Set(known).size>1||Boolean(manualDate&&known.some(d=>d!==manualDate));
   const parts=manualDate.split('/').map(Number),m=parts[1],d=parts[2];
   const invalidDate=Boolean(manualDate&&(!m||m>12||!d||d>(m<=6?31:m===12?29:30)));
   $('manualDate').hidden=false;
-  $('submitFiles').disabled=busy||verifying>0||staged.size!==3||!manualDate||mismatch||invalidDate;
+  $('submitFiles').disabled=busy||verifying>0||staged.size!==3||!manualDate||mismatch||invalidDate||!state.initialized;
   $('pickFiles').disabled=busy;
   $('stepStatus').textContent=number(staged.size)+' از ۳ فایل';
   $('progress').className=mismatch||invalidDate||importIssue?'negative small':'subtle small';
   $('progress').textContent=busy?'در حال محاسبه و ذخیره گزارش…':verifying?'فایل دریافت شد و در حال اعتبارسنجی است…':
     mismatch?'تاریخ انتخابی با تاریخ درج‌شده در فایل‌های پرتفوی و حسابداری مطابقت ندارد.':invalidDate?'روز انتخاب‌شده برای این ماه معتبر نیست.':importIssue||(!manualDate?'تاریخ گزارش را انتخاب کنید.':
-    staged.size===3?'سه فایل آماده پردازش هستند. تاریخ گزارش: '+date(manualDate):'فرمت XLSX · حداکثر ۸ مگابایت برای هر فایل');
+    !state.initialized?'برای محاسبه، یک بار مبنای مالی را در بخش زیر ثبت یا پشتیبان را بازیابی کنید. تاریخ انتخابی شما حفظ می‌شود.':staged.size===3?'سه فایل آماده پردازش هستند. تاریخ گزارش: '+date(manualDate):'فرمت XLSX · حداکثر ۸ مگابایت برای هر فایل');
 }
 async function submitFiles(){
   if(busy||staged.size!==3||!manualDate||$('submitFiles').disabled)return;
@@ -744,7 +739,7 @@ async function submitFiles(){
   showStaged();
   try{
     const out=await api('/api/import',{method:'POST',body:data});
-    staged.clear();slotErrors.clear();manualDate='';dateEdited=false;
+    staged.clear();slotErrors.clear();manualDate='';chosenMonth='';chosenDay='';
     if(out.duplicate){
       await load({basis:'year',day:out.day});
       if(!out.needs_review)setPage('performance');
@@ -773,7 +768,7 @@ async function restorePreview(file){
     confirm.disabled=true;
     try{
       await api('/api/restore',options);
-      $('drawer').close();await load();toast('نسخه‌ها به آرشیو اضافه شدند.');
+      $('drawer').close();await load({basis:'year'});setPage('data');toast('نسخه‌ها به آرشیو اضافه شدند. تاریخ و فایل‌های گزارش روزانه را تکمیل کنید.');
     }finally{confirm.disabled=false;}
   });
 }
@@ -870,7 +865,8 @@ $('drawer').addEventListener('click',ev=>{
 $('logout').onclick=()=>location.assign('/signout-with-chatgpt?returnTo=%2F');
 $('dateSelect').onchange=action(async ev=>{
   if($('drawer').open)$('drawer').close();
-  try{await load({day:ev.target.value,basis:evaluationBasis!=='year'&&ev.target.value<evaluationBasis?'year':evaluationBasis});}catch(e){ev.target.value=state.selected?.day||state.latest;throw e;}
+  if(ev.target.value==='new'){setPage('data');return;}
+  try{await load({day:ev.target.value,basis:evaluationBasis!=='year'&&ev.target.value<evaluationBasis?'year':evaluationBasis});if(page==='data')setPage('performance');}catch(e){ev.target.value=state.selected?.day||state.latest||'new';throw e;}
 });
 $('loginForm').onsubmit=ev=>{ev.preventDefault();location.assign('/signin-with-chatgpt?returnTo=%2F');};
 window.addEventListener('hashchange',()=>{if(state)render();});

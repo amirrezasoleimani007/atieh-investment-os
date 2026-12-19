@@ -390,3 +390,5 @@ footer { margin: 17px 0 8px; border-top: 1px solid var(--line); padding: 8px 0; 
 .evaluation-error a{text-decoration:underline}
 .evaluation-custom{flex-basis:100%}
 @media(max-width:600px){.evaluation-control{width:100%;justify-content:space-between}.evaluation-dates{margin-inline-start:0;gap:8px}.evaluation-bar{padding:10px}}
+
+.report-date-field{padding:12px 14px;margin:0 0 12px;background:#f2f6fb;border:1px solid #d5e0eb;border-radius:10px;justify-content:flex-start}.report-date-field label{font-weight:700;margin-inline-end:10px}.report-date-field .field{min-width:85px}.setup-panel{width:100%;margin-inline:0}
