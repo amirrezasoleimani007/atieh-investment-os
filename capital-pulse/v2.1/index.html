@@ -1,12 +1,42 @@
 <!doctype html>
 <html lang="fa" dir="rtl">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="referrer" content="no-referrer">
-<meta http-equiv="refresh" content="0;url=https://capital-pulse.amirreza-soleimani11.chatgpt.site/">
-<title>ورود به نبض سرمایه ۲٫۱</title>
-<style>@font-face{font-family:Vazirmatn;src:url('./web/fonts/Vazirmatn-Variable.woff2')}body{background:#102236;color:white;font:18px Vazirmatn,Tahoma,sans-serif;display:grid;place-items:center;min-height:100svh;margin:0;text-align:center}a{display:inline-block;background:#8be2c8;color:#102236;text-decoration:none;padding:12px 24px;border-radius:12px;font-weight:bold}p{color:#d1dae4}</style>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#111f2e">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; style-src 'self' 'unsafe-inline'">
+  <title>نبض سرمایه | CAPITAL PULSE</title>
+  <link rel="preload" href="./web/fonts/Vazirmatn-Variable.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="./pages.css">
+  <script src="./pages.js" type="module"></script>
 </head>
-<body><main><h1>نبض سرمایه ۲٫۱</h1><p>در حال ورود به سامانه خصوصی آتیه فولاد…</p><a href="https://capital-pulse.amirreza-soleimani11.chatgpt.site/">ورود به سامانه</a></main></body>
+<body>
+  <div id="toast" role="status" aria-live="polite" hidden></div>
+
+  <div id="app" hidden>
+    <header class="top">
+      <div class="top-inner">
+        <a class="brand dock-brand" href="#performance" aria-label="نبض سرمایه، نمای عملکرد"><i class="brandmark" data-icon="pulse"></i><span>نبض سرمایه</span></a>
+        <nav aria-label="بخش‌های سامانه">
+          <a data-nav="performance" href="#performance" title="نمای عملکرد"><i data-icon="trend"></i><span>عملکرد</span></a>
+          <a data-nav="portfolio" href="#portfolio" title="ساختار پرتفوی"><i data-icon="pie"></i><span>پرتفوی</span></a>
+          <a data-nav="data" href="#data" title="مرکز داده"><i data-icon="layers"></i><span>مرکز داده</span></a>
+        </nav>
+        
+      </div>
+    </header>
+    <main id="workspace">
+      <div id="storageNotice"></div><div class="pagehead">
+        <div><div class="brand-line"><span>نبض سرمایه</span><i></i><span lang="en" dir="ltr">CAPITAL PULSE</span></div><h1 id="pageTitle"></h1><p id="pageIntro"></p></div>
+        <div class="page-actions">
+          <button id="method" class="button secondary"><i data-icon="info"></i>روش محاسبه</button>
+          <label class="period"><i data-icon="calendar"></i><span class="sr">تاریخ گزارش</span><select id="dateSelect"></select></label>
+        </div>
+      </div>
+      <div id="content" class="page-content"></div>
+      <footer><span>نبض سرمایه ۲٫۱ · آتیه فولاد نقش جهان</span><span id="footerPolicy"></span></footer>
+    </main>
+  </div>
+  <dialog id="drawer" aria-labelledby="drawerTitle"><div class="drawer-header"><h2 id="drawerTitle"></h2><button class="icon-button" id="closeDrawer" aria-label="بستن"><i data-icon="close"></i></button></div><div id="drawerBody"></div></dialog>
+</body>
 </html>
