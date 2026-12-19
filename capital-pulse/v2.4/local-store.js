@@ -1,6 +1,6 @@
 import {InputError,uploadMax} from './lib/xlsx.js';
-import {safeJson,inspectFile,valueReport} from './lib/finance.js';
-import {readCatalog,registerReference,initializeCatalog,stateView,marketSeries,importDocuments,approvals,backupPreview,mergeArchive,backupStream,getFileMeta,evaluationView,rebaseMarket,correctReport} from './lib/archive.js';
+import {safeJson,inspectFile,valueReport} from './lib/finance.js?v=2.4.1';
+import {readCatalog,registerReference,initializeCatalog,stateView,marketSeries,importDocuments,approvals,backupPreview,mergeArchive,backupStream,getFileMeta,evaluationView,rebaseMarket,correctReport} from './lib/archive.js?v=2.4.1';
 
 let database;
 function open(){
