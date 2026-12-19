@@ -69,7 +69,7 @@ function toast(message,error=false){
   noticeTimer=setTimeout(()=>el.hidden=true,error?7000:3800);
 }
 function signed(v,formatter){return bdi(plus(v,formatter),shownSign(v,formatter));}
-import {localResult as api,download,demo} from './local-store.js';
+import {localResult as api,download,demo} from './local-store.js?v=2.4.1';
 const openingMode=new URLSearchParams(location.search).has('opening'),oldTemplate=new URLSearchParams(location.search).has('basisfile');
 $('storageNotice').innerHTML=demo?'<b>نمایش آزمایشی · اعداد ساختگی هستند</b><a href="./#data">خروج از نمونه و ثبت اطلاعات</a>':('<span>نسخه محلی · '+(openingMode?'آرشیو فایل ابتدای دوره':oldTemplate?'آرشیو قالب مبنای قبلی':'آرشیو قبلی')+' · داده‌ها در همین مرورگر ذخیره می‌شوند.</span><a href="'+(openingMode?'./#data':'?opening=1#data')+'">'+(openingMode?'بازگشت به آرشیو قبلی':'ثبت مبنا با فایل ابتدای دوره')+'</a>');
 document.addEventListener('click',action(async e=>{
