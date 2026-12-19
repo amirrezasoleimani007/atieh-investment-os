@@ -111,9 +111,9 @@ async function parseLedger(rows,day){
 }
 
 function rowHolding(row){
-  if(row.length<22||!row[0])throw new InputError('در پرتفوی پیشرفته یک ردیف دارایی ناقص است.');
+  if(row.length<21||!row[0])throw new InputError('در پرتفوی پیشرفته یک ردیف دارایی ناقص است.');
   const symbol=clean(row[0]), tse=clean(row[21]);
-  if(row[21]!==null&&(!tse||typeof row[21]!=='string'||!/^\d+$/.test(tse)))
+  if(tse&&(typeof row[21]!=='string'||!/^\d+$/.test(tse)))
     throw new InputError('شناسه TSE باید به شکل متن عددی در خروجی اصلی کارگزاری حفظ شود.');
   const result={symbol,tse_id:tse,key:keyOf(symbol)};
   pFields.forEach((field,i)=>{
@@ -125,6 +125,21 @@ function rowHolding(row){
   if(result.quantity<0||result.net_market_value<0||result.last_dividend<0)
     throw new InputError('تعداد، ارزش فروش یا آخرین سود مجمع در یک ردیف منفی است.');
   return result;
+}
+
+// Missing identifiers are permitted; duplicate symbols are safe when the
+// broker supplies distinct TSE identifiers. Never guess or round an ID.
+export function parsePortfolioRows(rows){
+  const holdings=rows.slice(2).filter(r=>r.some(v=>v!==null&&v!=='')).map(rowHolding);
+  const ids=new Set(), bySymbol=new Map();
+  for(const row of holdings){
+    if(row.tse_id&&ids.has(row.tse_id))throw new InputError('شناسه TSE تکراری در گزارش پرتفوی: '+row.symbol);
+    if(row.tse_id)ids.add(row.tse_id);
+    const previous=bySymbol.get(row.key)||[];
+    if(previous.length&&(!row.tse_id||previous.some(h=>!h.tse_id)))throw new InputError('نماد تکراری بدون شناسه متمایز در گزارش پرتفوی: '+row.symbol);
+    previous.push(row);bySymbol.set(row.key,previous);
+  }
+  return holdings;
 }
 
 function detectRole(rows){
@@ -184,13 +199,9 @@ export async function parseDaily(inputs,manualDay){
       return {day:date,symbol,key:keyOf(symbol),side,price,quantity,gross,net,fee};
     });
   }
-  let holdingRows;
-  try { holdingRows=sources.portfolio.rows.slice(2).filter(r=>r.some(v=>v!==null&&v!=='')).map(rowHolding); }
+  let holdings;
+  try { holdings=parsePortfolioRows(sources.portfolio.rows); }
   catch(e){if(e instanceof InputError)e.info={...e.info,file:sources.portfolio.name,role:'portfolio'};throw e;}
-  const holdings=holdingRows;
-  const ids=holdings.map(r=>r.tse_id).filter(Boolean);
-  if(new Set(ids).size!==ids.length||new Set(holdings.map(r=>r.key)).size!==holdings.length)
-    throw new InputError('نماد یا شناسه TSE در گزارش پرتفوی تکرار شده است.');
   const index={};
   for(const row of sources.index.rows.slice(4)){
     if(!row.some(v=>v!==null&&v!==''))continue;
