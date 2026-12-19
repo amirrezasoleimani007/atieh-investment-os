@@ -1,5 +1,5 @@
 import {InputError} from './xlsx.js';
-import {anchorDay,digestBytes,ir,clean,jalali,safeJson,parseDaily,valueReport,parseReference,decisionOn,referenceEvents,beforeOpening,checkOpeningCash} from './finance.js';
+import {anchorDay,digestBytes,ir,clean,jalali,safeJson,parseDaily,valueReport,parseReference,decisionOn,referenceEvents,beforeOpening,checkOpeningCash} from './finance.js?v=2.4.1';
 const stateKey='archive/catalog-v1.json.gz';
 const srcPath=hash=>'archive/original/'+hash+'.xlsx';
 const serialized=x=>JSON.stringify(x,safeJson);
