@@ -30,7 +30,7 @@ function number(v,dp=0){
 function date(value,year=true){
   if(!value)return '—';
   const [y,m,d]=value.split('/').map(Number);
-  return number(d)+' '+months[m-1]+(year?' '+number(y):'');
+  return number(d)+' '+months[m-1]+(year?' '+y.toLocaleString('fa-IR',{useGrouping:false}):'');
 }
 const short=day=>date(day,false);
 const rial=v=>number(v===null||v===undefined?null:BigInt(v));
