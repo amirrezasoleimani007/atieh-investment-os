@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 const names = ['index.html','app.js','charts.js','style.css',
-  'fonts/Vazirmatn-Variable.woff2','fonts/Vazirmatn-OFL.txt'];
+  'fonts/Vazirmatn-Variable.woff2','fonts/Vazirmatn-OFL.txt','CapitalPulse-Opening-Template.xlsx'];
 const assets = {};
 for (const name of names) assets[name] = (await fs.readFile('web/'+name)).toString('base64');
 const modules = ['xlsx','finance','archive'];

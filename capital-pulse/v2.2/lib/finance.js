@@ -215,11 +215,16 @@ export async function referenceEvents(events){
 }
 
 export async function valueReport(day,input,base,priorEvents,decisions,ids){
-  if(BigInt(input.ledger.opening)!==BigInt(base.cash))throw new InputError('مانده افتتاحیه با مبنای سال ۱۴۰۵ یکسان نیست.');
+  if(base.template){
+    if(day<=base.date)throw new InputError('تاریخ گزارش باید پس از تاریخ مبنای ثبت‌شده باشد.');
+    const atBase=input.ledger.rows.filter(r=>r.day<=base.date&&r.kind!=='carry'&&r.kind!=='opening').at(-1);
+    if(BigInt(atBase?.cash??input.ledger.opening)!==BigInt(base.cash))throw new InputError('مانده نقد در تاریخ مبنا با دفتر تجمعی حسابداری تطبیق ندارد.');
+  }else if(BigInt(input.ledger.opening)!==BigInt(base.cash))throw new InputError('مانده افتتاحیه با مبنای سال ۱۴۰۵ یکسان نیست.');
   const events=new Map(priorEvents), pending=[], audits=[], ledgerCounts={};
   const flows={deposit:[0n,0n],withdrawal:[0n,0n]};
   for(const row of input.ledger.rows){
     const {kind,event,day:d,text}=row;
+    if(base.template&&d<=base.date)continue;
     ledgerCounts[kind]=(ledgerCounts[kind]||0)+1;
     if(!['deposit','withdrawal','dividend'].includes(kind))continue;
     const chosen=base.allocations[event]||decisionOn(decisions,event,day);
@@ -240,7 +245,7 @@ export async function valueReport(day,input,base,priorEvents,decisions,ids){
     const event=await digestFields(['dividend',key,amount]);
     if(events.has(event))continue;
     let chosen=decisionOn(decisions,event,day);
-    if(day===anchorDay&&!base.historicalDividend)chosen={amount:excludeDividend.has(key)?0n:amount,
+    if(!base.template&&day===anchorDay&&!base.historicalDividend)chosen={amount:excludeDividend.has(key)?0n:amount,
       note:'تعدیل J57/J58 و ثبت سابقه مرجع'};
     const earlier=[...events.entries()].filter(([,v])=>v.key===key&&!v.superseded);
     if(!chosen){
@@ -272,13 +277,39 @@ export async function valueReport(day,input,base,priorEvents,decisions,ids){
     const rate=Number(profit)/Number(nav0);
     return {nav0,nav,value,cash,deposits,withdrawals,dividends,profit,rate,excess:rate-market};
   });
-  return {pending:[],report:{groups,index,index_day:idx,market,policy:'مرجع اکسل · ۱٫۰',cash_audit:audits,
+  return {pending:[],report:{groups,index,index_day:idx,market,policy:base.template?'مبنای مستقل اکسل':'مرجع اکسل · ۱٫۰',cash_audit:audits,
     dividend_audit:[...events.values()],ledger_counts:ledgerCounts,holding_keys:input.holdings.map(h=>h.key)},events};
 }
 
+export async function parseOpeningTemplate(book){
+  const settings=book.get('مبنا'), assets=book.get('دارایی ها'), history=book.get('سودهای پیشین');
+  if(!settings||!assets||clean(settings[4]?.[1])!=='CP-OPENING-1')throw new InputError('قالب مبنای نبض سرمایه معتبر نیست. قالب جدید را دریافت کنید.');
+  const date=jalali(settings[5]?.[2]), cash=ir(settings[6]?.[2]), index=amountText(settings[7]?.[2]), index_date=jalali(settings[8]?.[2]);
+  if(date!=='1404/12/29'&&!date.startsWith('1405/'))throw new InputError('تاریخ مبنا باید پایان سال ۱۴۰۴ یا یک روز از سال ۱۴۰۵ باشد.');
+  if(Number(index)<=0||index_date>date)throw new InputError('شاخص مبنا باید مثبت و تاریخ آن حداکثر برابر تاریخ مبنا باشد.');
+  const holdings=[], seen=new Set(), histSeen=new Set(), historicalDividend=[];
+  for(const [i,row] of assets.slice(6).entries()){
+    const data=row.slice(1,5);
+    if(!data.some(v=>clean(v)!==''))continue;
+    const symbol=clean(row[1]), key=keyOf(symbol), quantity=ir(row[2]), net_market_value=ir(row[3]);
+    if(!symbol||seen.has(key)||quantity<=0n||net_market_value<0n)throw new InputError('نماد تکراری یا اطلاعات دارایی نامعتبر در ردیف '+(i+7)+' شیت دارایی ها.');
+    seen.add(key);holdings.push({symbol,key,quantity,net_market_value,company:clean(row[4])});
+  }
+  for(const [i,row] of (history||[]).slice(6).entries()){
+    if(!row.slice(1,4).some(v=>clean(v)!==''))continue;
+    const symbol=clean(row[1]), key=keyOf(symbol), reported=ir(row[2]);
+    if(!symbol||reported<=0n||histSeen.has(key+'|'+reported))throw new InputError('سابقه سود نقدی نامعتبر یا تکراری در ردیف '+(i+7)+' شیت سودهای پیشین.');
+    histSeen.add(key+'|'+reported);
+    historicalDividend.push({symbol,key,reported,amount:0n,day:date,note:clean(row[3])||'سود پیش از مبنا؛ خارج از بازده دوره',source:'قالب مبنا'});
+  }
+  if([false,true].some(selected=>sumOf(holdings.filter(h=>!selected||!excluded.has(h.key)),'net_market_value')+cash<=0n))
+    throw new InputError('ارزش خالص مبنای کل و منتخب باید مثبت باشد.');
+  return {template:true,day:date,initial:{template:true,date,cash,holdings,index,index_date,allocations:{},historicalDividend}};
+}
 export async function parseReference(file){
   if(!/\.xlsx$/i.test(file.name))throw new InputError('برای ثبت مبنا، فایل مرجع XLSX را انتخاب کنید.');
   const book=new Map((await readXlsx(file.bytes)).map(rows=>[clean(rows.sheetName),rows]));
+  if(book.has('مبنا'))return parseOpeningTemplate(book);
   const names=['ابتدای دوره','انتهای دوره','گردش حساب','واریز و برداشت','محاسبات'];
   const [start,end,accounts,flows,calc]=names.map(n=>book.get(n));
   if(!start||!end||!accounts||!flows||!calc)

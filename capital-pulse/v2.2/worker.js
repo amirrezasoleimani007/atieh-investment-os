@@ -8,7 +8,7 @@ const headersDefault={
 const answer=(body,status=200)=>new Response(serialized(body),{status,headers:{
   ...headersDefault,'Content-Type':'application/json; charset=utf-8',
 }});
-const media={html:'text/html; charset=utf-8',js:'text/javascript; charset=utf-8',css:'text/css; charset=utf-8',woff2:'font/woff2',txt:'text/plain; charset=utf-8'};
+const media={xlsx:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',html:'text/html; charset=utf-8',js:'text/javascript; charset=utf-8',css:'text/css; charset=utf-8',woff2:'font/woff2',txt:'text/plain; charset=utf-8'};
 const siteSignIn='/signin-with-chatgpt?returnTo=%2F';
 
 async function filesFrom(req,count){
@@ -88,10 +88,10 @@ export default {
       if(['/api/restore-preview','/api/restore'].includes(pathname)&&req.method==='POST'){
         const payload=await bootPayload(req);
         if(!state){
-          if(payload?.state?.schema!==1||!payload.state.days?.[anchorDay]||!payload.originals)
+          if(payload?.state?.schema!==1||!(payload.state.baseline?.template?payload.state.baseline.source:payload.state.days?.[anchorDay])||!payload.originals)
             throw new InputError('پشتیبان نبض سرمایه معتبر نیست.');
           if(pathname.endsWith('preview'))return answer({days:Object.keys(payload.state.days).length,
-            count:Object.values(payload.state.days).reduce((sum,d)=>sum+d.versions.length,0),files:Object.keys(payload.originals).length});
+            count:Object.values(payload.state.days).reduce((sum,d)=>sum+d.versions.length,0)+(payload.state.baseline?.template?1:0),files:Object.keys(payload.originals).length});
           return answer(await initializeCatalog(env.BUCKET,payload));
         }
         const summary=pathname.endsWith('preview')?backupPreview(payload,state):await mergeArchive(env.BUCKET,state,etag,payload);

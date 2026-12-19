@@ -54,7 +54,8 @@ async function workbookBytes(raw){
     return utf.decode(bytes);
   }
   const rel=await get('xl/_rels/workbook.xml.rels');
-  const workbook=await get('xl/workbook.xml');
+  const unprefix=xml=>xml.replace(/<(\/?)(?:x|ss):/g,'<$1');
+  const workbook=unprefix(await get('xl/workbook.xml'));
   const sheets=[];
   for(const s of workbook.matchAll(/<sheet\b([^>]*?)\/?\s*>/g)){
     const id=xmlAttr(s[1],'r:id');
@@ -65,10 +66,10 @@ async function workbookBytes(raw){
     sheets.push({part,name:xmlAttr(s[1],'name')});
   }
   if(!sheets.length||sheets.length>12)throw xlsxError();
-  const sst=(await get('xl/sharedStrings.xml'));
+  const sst=unprefix(await get('xl/sharedStrings.xml'));
   const strings=Array.from(sst.matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/g),r=>xmlText(r[1]));
   return await Promise.all(sheets.map(async sheet=>{
-    const rows=sheetRows(await get(sheet.part),strings);
+    const rows=sheetRows(unprefix(await get(sheet.part)),strings);
     Object.defineProperty(rows,'sheetName',{value:sheet.name});
     return rows;
   }));

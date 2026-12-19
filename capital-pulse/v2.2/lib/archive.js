@@ -56,7 +56,7 @@ function canonicalInput(data,ids){
   return {...data,holdings:data.holdings.map(h=>({...h,key:ids.get(h.tse_id)||h.key}))};
 }
 async function recalculate(state){
-  let events=new Map(), latestLedger=null, lastDay='', blocker=null;
+  let events=state.baseline.template?await referenceEvents(state.baseline.historicalDividend):new Map(), latestLedger=null, lastDay='', blocker=null;
   const decisions=state.decisions;
   if(!state.baseline.historicalDividend){
     const original=state.days[anchorDay]?.versions[0]?.calculations[0]?.result;
@@ -67,7 +67,7 @@ async function recalculate(state){
     const row=state.days[day], version=activeOf(row);
     for(const h of version.input.holdings)if(h.tse_id&&!ids.has(h.tse_id))ids.set(h.tse_id,h.key);
     const input=canonicalInput(version.input,ids);
-    if(day===anchorDay){
+    if(!state.baseline.template&&day===anchorDay){
       events=state.baseline.historicalDividend?await referenceEvents(state.baseline.historicalDividend):new Map();
       blocker=null;latestLedger=null;
     }
@@ -132,7 +132,8 @@ export function stateView(state,requested,rev){
       fallback:d.fallback,published_import:published};
   });
   const latestUpload=archive.flatMap(d=>d.versions).reduce((last,v)=>!last||v.uploaded>last.uploaded?v:last,null);
-  const result={archive,log:state.logs.slice(-10).reverse(),selected:null,latest:ready[0]||null,initialized:true,
+  const {allocations,historicalDividend,...opening}=state.baseline;
+  const result={opening,archive,log:state.logs.slice(-10).reverse(),selected:null,latest:ready[0]||null,initialized:true,
                 latest_upload:latestUpload?{day:latestUpload.day,uploaded:latestUpload.uploaded}:null};
   let day=requested||ready[0], found;
   if(rev){
@@ -149,8 +150,7 @@ export function stateView(state,requested,rev){
   const previous=ready.find(k=>k<day);
   const history=ready.filter(k=>k<day).reverse().map(k=>apiReport(k,findCalculation(state.days[k],state.days[k].result_id),false));
   history.push(apiReport(day,found,false));
-  const macro=ready.filter(k=>k>anchorDay).reverse().map(k=>activeOf(state.days[k]).input.index[anchorDay]?.value).find(Boolean);
-  const {allocations,historicalDividend,...opening}=state.baseline;
+  const macro=state.baseline.template?null:ready.filter(k=>k>anchorDay).reverse().map(k=>activeOf(state.days[k]).input.index[anchorDay]?.value).find(Boolean);
   return {...result,selected:apiReport(day,found,true),
     previous:previous?apiReport(previous,findCalculation(state.days[previous],state.days[previous].result_id),true):null,
     history,opening,macro_reference:macro,archived:Boolean(rev),fallback:record.fallback&&!rev};
@@ -160,7 +160,11 @@ export async function importDocuments(bucket,state,etag,inputs,manualDay){
   let body;
   try{
     body=await parseDaily(inputs,manualDay);
-    if(BigInt(body.raw.ledger.opening)!==BigInt(state.baseline.cash))
+    if(state.baseline.template){
+      if(body.day<=state.baseline.date)throw new InputError('تاریخ گزارش باید پس از تاریخ مبنای ثبت‌شده باشد.');
+      const rows=body.raw.ledger.rows.filter(r=>r.day<=state.baseline.date&&r.kind!=='opening'&&r.kind!=='carry');
+      if(BigInt(rows.at(-1)?.cash??body.raw.ledger.opening)!==BigInt(state.baseline.cash))throw new InputError('مانده نقد در تاریخ مبنا با دفتر تجمعی حسابداری تطبیق ندارد.');
+    }else if(BigInt(body.raw.ledger.opening)!==BigInt(state.baseline.cash))
       throw new InputError('مانده افتتاحیه ورودی با مانده ثابت ابتدای سال برابر نیست.');
   }catch(error){
     if(error instanceof InputError){
@@ -215,6 +219,7 @@ export async function approvals(bucket,state,etag,id,entries){
 }
 
 export function getFileMeta(state,id,role){
+  if(Number(id)===0&&role==='reference')return state.baseline.source||null;
   for(const day of Object.values(state.days)){
     const version=day.versions.find(v=>v.id===id);
     if(version)return version.files[role]||null;
@@ -222,15 +227,15 @@ export function getFileMeta(state,id,role){
   return null;
 }
 function allFiles(state){
-  return [...new Set(Object.values(state.days).flatMap(entry=>entry.versions.flatMap(v=>Object.values(v.files).map(f=>f.sha256))))];
+  return [...new Set([state.baseline?.source?.sha256,...Object.values(state.days).flatMap(entry=>entry.versions.flatMap(v=>Object.values(v.files).map(f=>f.sha256)))].filter(Boolean))];
 }
 export async function initializeCatalog(bucket,payload){
   if((await readCatalog(bucket)).state)throw new InputError('مبنای مالی پیش‌تر ثبت شده است.',409);
   const {state,originals}=payload;
-  if(state?.schema!==1||!state.baseline||!state.days[anchorDay]||!originals||typeof originals!=='object')
+  if(state?.schema!==1||!state.baseline||!(state.baseline.template?state.baseline.source&&state.days:state.days?.[anchorDay])||!originals||typeof originals!=='object')
     throw new InputError('پشتیبان یا مبنای مالی معتبر نیست.');
   const restored=stateView(state);
-  if(!restored.latest||!restored.selected)throw new InputError('گزارش معتبری در پشتیبان یافت نشد.');
+  if(!state.baseline.template&&(!restored.latest||!restored.selected))throw new InputError('گزارش معتبری در پشتیبان یافت نشد.');
   for(const hash of allFiles(state)){
     if(!/^[a-f0-9]{64}$/.test(hash)||typeof originals[hash]!=='string')
       throw new InputError('پشتیبان فاقد یکی از فایل‌های اصلی است.');
@@ -286,6 +291,12 @@ export async function registerReference(bucket,file){
   const imported=await parseReference(file);
   const now=new Date().toISOString();
   const sha256=await digestBytes(file.bytes);
+  if(imported.template){
+    const baseline={...imported.initial,source:{name:file.name,sha256,bytes:file.bytes.byteLength}};
+    const catalog={schema:1,baseline,days:{},decisions:{},approvals:[],logs:[],nextImport:1,nextCalculation:1};
+    await bucket.put(srcPath(sha256),file.bytes);await saveCatalog(bucket,catalog,null);
+    return {day:imported.day,template:true};
+  }
   const calc={id:1,computed:now,result:imported.result};
   const v={id:1,version:1,uploaded:now,input:imported.data,calculations:[calc],
     files:{reference:{name:file.name,sha256,bytes:file.bytes.byteLength}}};
@@ -314,7 +325,7 @@ export async function marketSeries(bucket,state,day,revision){
   const chartIndex=(meta?await readIndexObject(bucket,normalizedIndexPath(meta.sha256)):null)||
     await readIndexObject(bucket,openingIndexKey)||{};
   return Object.entries(chartIndex)
-    .filter(([date])=>date.startsWith('1405/')&&date<=selected.day)
+    .filter(([date])=>date.startsWith('1405/')&&date<=selected.day&&(!state.baseline.template||date>=state.baseline.date))
     .sort(([x],[y])=>x.localeCompare(y))
     .map(([day,row])=>({day,market:Number(row.value)/Number(state.baseline.index)-1}));
 }
@@ -325,6 +336,7 @@ export function backupPreview(payload,state){
   if(entries.baseline.date!==state.baseline.date||String(entries.baseline.index)!==String(state.baseline.index)||
       String(entries.baseline.cash)!==String(state.baseline.cash))
     throw new InputError('مبنای نسخه پشتیبان با سال مالی فعال یکسان نیست.');
+  if(Boolean(entries.baseline.template)!==Boolean(state.baseline.template)||entries.baseline.template&&entries.baseline.source?.sha256!==state.baseline.source?.sha256)throw new InputError('قالب مبنای پشتیبان با مبنای فعال یکسان نیست.');
   let count=0,days=0;
   for(const [day,incoming] of Object.entries(entries.days)){
     if(!/^1405\/\d{2}\/\d{2}$/.test(day)||!Array.isArray(incoming.versions))
@@ -423,6 +435,7 @@ export function evaluationView(state,requested,rev,basis){
     view.evaluation={basis:'year',start:state.baseline.date,end,days:evaluationOrdinal(end)-evaluationOrdinal(state.baseline.date)};
     return view;
   }
+  if(basis===state.baseline.date)return evaluationView(state,requested,rev,'year');
   if(!/^1405\/\d{2}\/\d{2}$/.test(basis)||basis>end)
     periodFailure('تاریخ مبنا باید در سال مالی و حداکثر برابر تاریخ گزارش باشد.');
   const record=state.days[basis];

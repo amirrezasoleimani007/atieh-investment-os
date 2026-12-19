@@ -5,7 +5,7 @@ import {readCatalog,registerReference,initializeCatalog,stateView,marketSeries,i
 let database;
 function open(){
   return database??=new Promise((resolve,reject)=>{
-    const req=indexedDB.open('capital-pulse-1405-v21',1);
+    const req=indexedDB.open(new URLSearchParams(location.search).has('basisfile')?'capital-pulse-1405-template-v1':'capital-pulse-1405-v21',1);
     req.onupgradeneeded=()=>req.result.createObjectStore('records');
     req.onsuccess=()=>resolve(req.result);
     req.onerror=()=>reject(req.error);
@@ -76,8 +76,8 @@ export async function localApi(path,opts={},store=bucket){
    try{data=await new Response(body.stream().pipeThrough(new DecompressionStream('gzip'))).json();}
    catch{throw Error('فایل پشتیبان معتبر با پسوند json.gz را انتخاب کنید.');}
    if(!state){
-     if(data?.state?.schema!==1||!data.state.days?.['1405/09/22']||!data.originals)throw Error('پشتیبان نبض سرمایه معتبر نیست.');
-     if(pathname.endsWith('preview'))return {days:Object.keys(data.state.days).length,count:Object.values(data.state.days).reduce((s,d)=>s+d.versions.length,0),files:Object.keys(data.originals).length};
+     if(data?.state?.schema!==1||!(data.state.baseline?.template?data.state.baseline.source:data.state.days?.['1405/09/22'])||!data.originals)throw Error('پشتیبان نبض سرمایه معتبر نیست.');
+     if(pathname.endsWith('preview'))return {days:Object.keys(data.state.days).length,count:Object.values(data.state.days).reduce((s,d)=>s+d.versions.length,0)+(data.state.baseline?.template?1:0),files:Object.keys(data.originals).length};
      return initializeCatalog(store,data);
    }
    return pathname.endsWith('preview')?backupPreview(data,state):mergeArchive(store,state,etag,data);
