@@ -77,7 +77,6 @@ export default {
         const {files:[file]}=await filesFrom(req,1);
         return answer(await registerReference(env.BUCKET,file),201);
       }
-      if(!state)return answer({detail:'ابتدا در مرکز داده، فایل اکسل مرجع ۲۲ آذر ۱۴۰۵ را ثبت کنید.'},409);
       if(pathname==='/api/inspect'&&req.method==='POST'){
         const {files}=await filesFrom(req);
         const info=await Promise.all(files.map(async f=>{
@@ -86,17 +85,25 @@ export default {
         }));
         return answer(info);
       }
+      if(['/api/restore-preview','/api/restore'].includes(pathname)&&req.method==='POST'){
+        const payload=await bootPayload(req);
+        if(!state){
+          if(payload?.state?.schema!==1||!payload.state.days?.[anchorDay]||!payload.originals)
+            throw new InputError('پشتیبان نبض سرمایه معتبر نیست.');
+          if(pathname.endsWith('preview'))return answer({days:Object.keys(payload.state.days).length,
+            count:Object.values(payload.state.days).reduce((sum,d)=>sum+d.versions.length,0),files:Object.keys(payload.originals).length});
+          return answer(await initializeCatalog(env.BUCKET,payload));
+        }
+        const summary=pathname.endsWith('preview')?backupPreview(payload,state):await mergeArchive(env.BUCKET,state,etag,payload);
+        return answer(summary);
+      }
+      if(!state)return answer({detail:'ابتدا در مرکز داده، فایل اکسل مرجع ۲۲ آذر ۱۴۰۵ را ثبت کنید.'},409);
       if(pathname==='/api/import'&&req.method==='POST'){
         const {files,manual}=await filesFrom(req,3);
         return answer(await importDocuments(env.BUCKET,state,etag,files,manual));
       }
       if(pathname==='/api/market'&&req.method==='GET'){
         return answer(rebaseMarket(await marketSeries(env.BUCKET,state,searchParams.get('day'),Number(searchParams.get('revision'))||null),evaluationView(state,searchParams.get('day'),Number(searchParams.get('revision'))||null,searchParams.get('basis')),state.baseline.index));
-      }
-      if(['/api/restore-preview','/api/restore'].includes(pathname)&&req.method==='POST'){
-        const payload=await bootPayload(req);
-        const summary=pathname.endsWith('preview')?backupPreview(payload,state):await mergeArchive(env.BUCKET,state,etag,payload);
-        return answer(summary);
       }
       const approve=/^\/api\/approve\/(\d+)$/.exec(pathname);
       if(approve&&req.method==='POST')

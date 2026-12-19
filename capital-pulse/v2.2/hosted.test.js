@@ -109,6 +109,9 @@ test('owner can register the reference workbook and then import the three daily 
   };
   const post=items=>({method:'POST',headers:{'X-Capital-Pulse':'1'},body:makeForm(items)});
   assert.equal((await client('/api/state').then(r=>r.json())).initialized,false);
+  const inspected=await client('/api/inspect',post(inputs));
+  assert.equal(inspected.status,200);
+  assert.deepEqual((await inspected.json()).map(x=>x.role).sort(),['index','ledger','portfolio']);
   const startedEarly=await client('/api/import',post(inputs));
   assert.equal(startedEarly.status,409);
   assert.match((await startedEarly.json()).detail,/فایل اکسل مرجع/);
@@ -124,7 +127,10 @@ test('owner can register the reference workbook and then import the three daily 
   assert.deepEqual(first.selected.groups.map(g=>g.profit),expected(anchorDay));
   const again=await client('/api/reference',post([file]));
   assert.equal(again.status,409);
-  const daily=await client('/api/import',post(inputs));
+  const incorrect=post(inputs);incorrect.body.append('day','1405/09/22');
+  assert.equal((await client('/api/import',incorrect)).status,422);
+  const selected=post(inputs);selected.body.append('day','1405/09/23');
+  const daily=await client('/api/import',selected);
   assert.equal(daily.status,200,await daily.clone().text());
   assert.equal((await daily.json()).needs_review,false);
   const latest=await client('/api/state').then(r=>r.json());
