@@ -214,20 +214,27 @@ export async function referenceEvents(events){
   ])));
 }
 
+export function beforeOpening(base,day){
+  return base.openingDay?day<base.date:day<=base.date;
+}
+export function checkOpeningCash(base,day,ledger){
+  if(beforeOpening(base,day))throw new InputError(base.openingDay?'تاریخ گزارش نباید پیش از تاریخ ابتدای دوره باشد.':'تاریخ گزارش باید پس از تاریخ مبنای ثبت‌شده باشد.');
+  const atBase=ledger.rows.filter(r=>beforeOpening(base,r.day)&&r.kind!=='carry'&&r.kind!=='opening').at(-1);
+  if(BigInt(atBase?.cash??ledger.opening)!==BigInt(base.cash))throw new InputError('مانده نقد در تاریخ مبنا با دفتر تجمعی حسابداری تطبیق ندارد.');
+}
 export async function valueReport(day,input,base,priorEvents,decisions,ids){
   if(base.template){
-    if(day<=base.date)throw new InputError('تاریخ گزارش باید پس از تاریخ مبنای ثبت‌شده باشد.');
-    const atBase=input.ledger.rows.filter(r=>r.day<=base.date&&r.kind!=='carry'&&r.kind!=='opening').at(-1);
-    if(BigInt(atBase?.cash??input.ledger.opening)!==BigInt(base.cash))throw new InputError('مانده نقد در تاریخ مبنا با دفتر تجمعی حسابداری تطبیق ندارد.');
+    checkOpeningCash(base,day,input.ledger);
+    if(!(Number(base.index)>0))throw new InputError('شاخص مبنا از فایل شاخص روزانه تأمین نشده است.');
   }else if(BigInt(input.ledger.opening)!==BigInt(base.cash))throw new InputError('مانده افتتاحیه با مبنای سال ۱۴۰۵ یکسان نیست.');
   const events=new Map(priorEvents), pending=[], audits=[], ledgerCounts={};
   const flows={deposit:[0n,0n],withdrawal:[0n,0n]};
   for(const row of input.ledger.rows){
     const {kind,event,day:d,text}=row;
-    if(base.template&&d<=base.date)continue;
+    if(base.template&&beforeOpening(base,d))continue;
     ledgerCounts[kind]=(ledgerCounts[kind]||0)+1;
     if(!['deposit','withdrawal','dividend'].includes(kind))continue;
-    const chosen=base.allocations[event]||decisionOn(decisions,event,day);
+    const chosen=base.allocations[event]||decisionOn(decisions,event,day)||(base.autoIndex&&kind==='dividend'?{amount:0n,note:'سند سود نقدی در مانده حساب لحاظ شده است؛ مبلغ جداگانه اضافه نمی‌شود.',source:'دفتر حسابداری'}:null);
     const amount=BigInt(kind==='deposit'?row.credit:kind==='withdrawal'?row.debit:0);
     if(flows[kind])flows[kind][0]+=amount;
     if(!chosen){
@@ -306,10 +313,34 @@ export async function parseOpeningTemplate(book){
     throw new InputError('ارزش خالص مبنای کل و منتخب باید مثبت باشد.');
   return {template:true,day:date,initial:{template:true,date,cash,holdings,index,index_date,allocations:{},historicalDividend}};
 }
+export function parseUserOpening(rows){
+  const header=rows.findIndex(row=>['ردیف','نام شرکت','نماد','تعداد','قیمت','دارایی مالی'].every((name,i)=>clean(row[i])===name));
+  if(header<0||header>30)throw new InputError('ستون‌های شیت ابتدای دوره باید شامل ردیف، نام شرکت، نماد، تعداد، قیمت و دارایی مالی باشند.');
+  const findLabel=label=>rows.slice(0,header).find(r=>clean(r[0])===label)?.[1];
+  const date=jalali(findLabel('تاریخ')),cash=ir(findLabel('مانده حساب'));
+  if(!date.startsWith('1405/')&&date!=='1404/12/29')throw new InputError('تاریخ ابتدای دوره باید در سال ۱۴۰۵ یا پایان سال قبل باشد.');
+  const holdings=[],seen=new Set();let controlTotal=null,controlSelected=null;
+  for(const [i,row] of rows.slice(header+1).entries()){
+    const n=header+i+2,label=clean(row[1]),symbol=clean(row[2]),key=keyOf(symbol);
+    if(label==='جمع کل'){if(clean(row[5])!=='')controlTotal=ir(row[5]);continue;}
+    if(label.startsWith('جمع')&&['شتوکا','کالا','توسکا'].every(k=>label.includes(k))){if(clean(row[5])!=='')controlSelected=ir(row[5]);continue;}
+    if(!row.slice(0,6).some(v=>clean(v)!==''))continue;
+    if(!symbol||seen.has(key))throw new InputError('نماد خالی یا تکراری در ردیف '+n+' شیت ابتدای دوره.');
+    const quantity=ir(row[3]),price=ir(row[4]),net_market_value=quantity*price;
+    if(quantity<0n||price<0n)throw new InputError('تعداد یا قیمت نامعتبر در ردیف '+n+' شیت ابتدای دوره.');
+    if(clean(row[5])!==''&&ir(row[5])!==net_market_value)throw new InputError('دارایی مالی با حاصل تعداد ضربدر قیمت برابر نیست؛ ردیف '+n+' شیت ابتدای دوره.');
+    seen.add(key);holdings.push({symbol,key,quantity,price,net_market_value,company:label});
+  }
+  const total=sumOf(holdings,'net_market_value'),selected=sumOf(holdings.filter(h=>!excluded.has(h.key)),'net_market_value');
+  if(controlTotal!==null&&total!==controlTotal||controlSelected!==null&&selected!==controlSelected)throw new InputError('جمع کنترل شیت ابتدای دوره با حاصل تعداد ضربدر قیمت مطابقت ندارد.');
+  if(total+cash<=0n||selected+cash<=0n)throw new InputError('ارزش خالص مبنای کل و منتخب باید مثبت باشد.');
+  return {template:true,day:date,initial:{template:true,autoIndex:true,openingDay:date.startsWith('1405/'),date,cash,holdings,index:null,index_date:null,allocations:{},historicalDividend:[]}};
+}
 export async function parseReference(file){
   if(!/\.xlsx$/i.test(file.name))throw new InputError('برای ثبت مبنا، فایل مرجع XLSX را انتخاب کنید.');
   const book=new Map((await readXlsx(file.bytes)).map(rows=>[clean(rows.sheetName),rows]));
   if(book.has('مبنا'))return parseOpeningTemplate(book);
+  if(book.has('ابتدای دوره')&&!book.has('انتهای دوره'))return parseUserOpening(book.get('ابتدای دوره'));
   const names=['ابتدای دوره','انتهای دوره','گردش حساب','واریز و برداشت','محاسبات'];
   const [start,end,accounts,flows,calc]=names.map(n=>book.get(n));
   if(!start||!end||!accounts||!flows||!calc)

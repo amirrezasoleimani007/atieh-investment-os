@@ -5,7 +5,7 @@ import {readCatalog,registerReference,initializeCatalog,stateView,marketSeries,i
 let database;
 function open(){
   return database??=new Promise((resolve,reject)=>{
-    const req=indexedDB.open(new URLSearchParams(location.search).has('basisfile')?'capital-pulse-1405-template-v1':'capital-pulse-1405-v21',1);
+    const req=indexedDB.open(new URLSearchParams(location.search).has('opening')?'capital-pulse-1405-user-opening-v1':new URLSearchParams(location.search).has('basisfile')?'capital-pulse-1405-template-v1':'capital-pulse-1405-v21',1);
     req.onupgradeneeded=()=>req.result.createObjectStore('records');
     req.onsuccess=()=>resolve(req.result);
     req.onerror=()=>reject(req.error);

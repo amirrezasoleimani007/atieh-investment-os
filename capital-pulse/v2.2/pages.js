@@ -69,7 +69,8 @@ function toast(message,error=false){
 }
 function signed(v,formatter){return bdi(plus(v,formatter),shownSign(v,formatter));}
 import {localResult as api,download,demo} from './local-store.js';
-$('storageNotice').innerHTML=demo?'<b>نمایش آزمایشی · اعداد ساختگی هستند</b><a href="./#data">خروج از نمونه و ثبت اطلاعات</a>':('<span>نسخه محلی · '+(new URLSearchParams(location.search).has('basisfile')?'آرشیو مستقل قالب مبنا':'آرشیو قبلی')+' · داده‌ها در همین مرورگر ذخیره می‌شوند.</span><a href="'+(new URLSearchParams(location.search).has('basisfile')?'./#data':'?basisfile=1#data')+'">'+(new URLSearchParams(location.search).has('basisfile')?'بازگشت به آرشیو قبلی':'ایجاد مبنای مستقل')+'</a>');
+const openingMode=new URLSearchParams(location.search).has('opening'),oldTemplate=new URLSearchParams(location.search).has('basisfile');
+$('storageNotice').innerHTML=demo?'<b>نمایش آزمایشی · اعداد ساختگی هستند</b><a href="./#data">خروج از نمونه و ثبت اطلاعات</a>':('<span>نسخه محلی · '+(openingMode?'آرشیو فایل ابتدای دوره':oldTemplate?'آرشیو قالب مبنای قبلی':'آرشیو قبلی')+' · داده‌ها در همین مرورگر ذخیره می‌شوند.</span><a href="'+(openingMode?'./#data':'?opening=1#data')+'">'+(openingMode?'بازگشت به آرشیو قبلی':'ثبت مبنا با فایل ابتدای دوره')+'</a>');
 document.addEventListener('click',action(async e=>{
  const button=e.target.closest('[data-download]');
  if(button){e.preventDefault();await download(button.dataset.download);}
@@ -123,11 +124,11 @@ function evaluationHeader(){
   const report=state.selected;
   const dates=state.archive.filter(x=>x.result_id&&(!x.pending.length||x.fallback)&&x.day<=e.end);
   target.innerHTML=`<div class="evaluation-control"><label for="evaluationSelect">مبنای ارزیابی</label><select class="field" id="evaluationSelect">
-    <option value="year" ${e.basis==='year'?'selected':''}>${state.opening?.template&&state.opening.date!=='1404/12/29'?'از مبنای ثبت‌شده':'ابتدای سال مالی'}</option>
+    <option value="year" ${e.basis==='year'?'selected':''}>${state.opening?.template&&!['1404/12/29','1405/01/01'].includes(state.opening.date)?'از مبنای ثبت‌شده':'ابتدای سال مالی'}</option>
     ${dates.map(x=>`<option value="${esc(x.day)}" ${e.basis===x.day?'selected':''}>${date(x.day)}</option>`).join('')}
     <option value="other">تاریخ دلخواه…</option></select></div>
     <div class="evaluation-dates"><span>مبنا <b>${date(e.start)}</b></span><span>تا <b>${date(e.end)}</b></span><span class="evaluation-duration"><b>${number(e.days)}</b> روز</span></div>
-    <div class="evaluation-note">${e.basis==='year'?(state.opening?.template?'ارزش پایان '+date(state.opening.date)+' مبنای عملکرد است.':'ارزش پایان سال قبل، مبنای عملکرد سال مالی است.'):'ارزش پایان روز مبنا؛ جریان نقدی همان روز در NAV مبنا منظور شده است.'}
+    <div class="evaluation-note">${e.basis==='year'?(state.opening?.template?(state.opening.openingDay?'ارزش ابتدای روز ':'ارزش پایان روز ')+date(state.opening.date)+' مبنای عملکرد است.':'ارزش پایان سال قبل، مبنای عملکرد سال مالی است.'):'ارزش پایان روز مبنا؛ جریان نقدی همان روز در NAV مبنا منظور شده است.'}
       ${e.omitted?.length?' · '+number(e.omitted.length)+' گزارش میان‌دوره به علت مغایرت حذف شد.':''}</div>
     <div class="evaluation-custom" id="evaluationCustom" hidden><label for="evaluationInput">تاریخ شمسی مبنا</label><input id="evaluationInput" class="field" dir="ltr" placeholder="1405/09/08"><button id="evaluationApply" class="primary">اعمال</button></div><div id="evaluationError" class="evaluation-error" hidden role="alert"></div>`;
   const select=$('evaluationSelect');
@@ -159,8 +160,8 @@ function render(){
   if(state.recovery&&typeof renderRecovery==='function'){renderRecovery();return;}
   if (!state.selected){
     if(!state.initialized){
-      $('content').innerHTML=`<section class="welcome"><div><p>نبض سرمایه  ·  ۲٫۳</p><h2>پایش سبدهای سرمایه‌گذاری</h2>
-      <p>برای شروع، قالب مبنا را دریافت، تکمیل و یک بار در مرکز داده بارگذاری کنید. پس از آن برای هر گزارش فقط سه فایل روزانه لازم است.</p>
+      $('content').innerHTML=`<section class="welcome"><div><p>نبض سرمایه  ·  ۲٫۳٫۱</p><h2>پایش سبدهای سرمایه‌گذاری</h2>
+      <p>برای شروع، فایل ابتدای دوره را یک بار در مرکز داده بارگذاری کنید. پس از آن برای هر گزارش فقط سه فایل روزانه لازم است.</p>
       <div class="actions"><a class="primary" href="#data">راه‌اندازی و بازیابی</a><a class="button" href="?demo=1#${page==='portfolio'?'portfolio':'performance'}">مشاهده داشبورد نمونه</a></div></div>
       <svg viewBox="0 0 360 172" aria-hidden="true"><path d="M8 40H350M8 85H350M8 130H350" stroke="#38516b"/><g stroke-width="3" fill="none" stroke-linejoin="round"><path stroke="#70d8bd" d="M8 150L60 100L110 113L160 65L213 80L270 30L310 48L350 14"/><path stroke="#9abfe6" d="M8 150L60 137L110 140L160 104L213 118L270 82L310 95L350 59"/></g></svg></section>`;
     }else{
@@ -210,7 +211,7 @@ function marketSegment(report){
 }
 function reportHero(report){
   return `<section class="report-hero">
-    <header class="hero-caption"><h2>${evaluationBasis==='year'?(state.opening?.template&&state.opening.date!=='1404/12/29'?'عملکرد از تاریخ مبنا':'عملکرد از ابتدای سال'):'عملکرد دوره انتخابی'}</h2>
+    <header class="hero-caption"><h2>${evaluationBasis==='year'?(state.opening?.template&&!['1404/12/29','1405/01/01'].includes(state.opening.date)?'عملکرد از تاریخ مبنا':'عملکرد از ابتدای سال'):'عملکرد دوره انتخابی'}</h2>
       <span>${state.previous?'تغییرات نسبت به '+date(state.previous.day):'گزارش پایه برای مقایسه تغییرات'}</span>
     </header>
     <div class="hero-main">${report.groups.map(heroSegment).join('')}${marketSegment(report)}</div>
@@ -567,13 +568,13 @@ function symbolDetails(row){
 }
 function renderInitialConfig(){
   document.querySelector('.ingest').insertAdjacentHTML('afterend',`<section class="panel setup-panel" id="baselineSetup"><div class="panel-heading"><div><h2>تعریف پرتفوی اولیه</h2>
-  <p>فقط برای اولین راه‌اندازی لازم است. این مبنای مالی مستقل از تاریخ گزارش روزانه انتخابی شماست.</p></div></div>
-  <div class="actions"><a class="button" href="./CapitalPulse-Opening-Template.xlsx" download>دریافت قالب اکسل مبنا</a></div>
+  <p>فایل ابتدای دوره خود را یک بار ثبت کنید؛ تاریخ، مانده نقد، تعداد و قیمت نمادها مستقیماً خوانده می‌شوند.</p></div></div>
+  <div class="actions"><a class="button" href="./CapitalPulse-Opening-Template.xlsx" download>دریافت قالب جایگزین (اختیاری)</a></div>
   <form id="referenceForm"><div class="drop"><span class="drop-icon">${icon('upload')}</span>
-  <label for="referenceFile"><strong>فایل تکمیل‌شده قالب مبنا</strong></label>
+  <label for="referenceFile"><strong>فایل اکسل ابتدای دوره</strong></label>
   <input id="referenceFile" type="file" class="field" accept=".xlsx" required>
   <button class="primary" type="submit">ثبت مبنای مالی</button>
-  <p id="referenceStatus" class="subtle small" role="status">تاریخ مبنا، مانده نقد، شاخص و دارایی‌ها از فایل خوانده می‌شوند. فایل مرجع قدیمی نیز قابل استفاده است.</p></div></form></section>`);
+  <p id="referenceStatus" class="subtle small" role="status">مقدار شاخص مبنا از اولین فایل شاخص روزانه استخراج می‌شود. در قالب ابتدای دوره، ارزش دارایی از تعداد × قیمت به دست می‌آید.</p></div></form></section>`);
   $('referenceForm').onsubmit=async ev=>{
     ev.preventDefault();
     const file=$('referenceFile').files[0], status=$('referenceStatus');
@@ -640,7 +641,7 @@ function renderData(){
   $('archiveFilter').oninput=e=>{archiveFilter=e.target.value;renderArchive();};
   if(!state.initialized){renderInitialConfig();}else if(state.opening){
     const base=state.opening;
-    document.querySelector('.ingest').insertAdjacentHTML('beforebegin',`<section class="panel archive-tools"><div><h2>مبنای مالی ثبت‌شده</h2><p>تاریخ: ${date(base.date)} · مانده نقد: ${bdi(rial(base.cash))} ریال · شاخص: ${number(base.index,2)}</p></div>${base.source?'<a class="button" href="#data" data-download="/api/source/0/reference">دریافت فایل مبنا</a>':''}</section>`);
+    document.querySelector('.ingest').insertAdjacentHTML('beforebegin',`<section class="panel archive-tools"><div><h2>مبنای مالی ثبت‌شده</h2><p>تاریخ: ${date(base.date)} · مانده نقد: ${bdi(rial(base.cash))} ریال · شاخص: ${base.index==null?'پس از اولین فایل شاخص تعیین می‌شود':number(base.index,2)+' ('+date(base.index_date)+')'}</p></div>${base.source?'<a class="button" href="#data" data-download="/api/source/0/reference">دریافت فایل مبنا</a>':''}</section>`);
   }
   renderArchive();
   showStaged();
@@ -714,7 +715,7 @@ function showStaged(){
   const p=staged.get('portfolio'),a=staged.get('ledger');
   const known=[p?.day,a?.day].filter(Boolean);
   const mismatch=new Set(known).size>1||Boolean(manualDate&&known.some(d=>d!==manualDate));
-  const beforeBase=Boolean(state.opening?.template&&manualDate&&manualDate<=state.opening.date);
+  const beforeBase=Boolean(state.opening?.template&&manualDate&&(state.opening.openingDay?manualDate<state.opening.date:manualDate<=state.opening.date));
   const parts=manualDate.split('/').map(Number),m=parts[1],d=parts[2];
   const invalidDate=Boolean(manualDate&&(!m||m>12||!d||d>(m<=6?31:m===12?29:30)));
   $('manualDate').hidden=false;
@@ -723,7 +724,7 @@ function showStaged(){
   $('stepStatus').textContent=number(staged.size)+' از ۳ فایل';
   $('progress').className=mismatch||invalidDate||beforeBase||importIssue?'negative small':'subtle small';
   $('progress').textContent=busy?'در حال محاسبه و ذخیره گزارش…':verifying?'فایل دریافت شد و در حال اعتبارسنجی است…':
-    beforeBase?'تاریخ گزارش باید پس از تاریخ مبنای ثبت‌شده باشد.':mismatch?'تاریخ انتخابی با تاریخ درج‌شده در فایل‌های پرتفوی و حسابداری مطابقت ندارد.':invalidDate?'روز انتخاب‌شده برای این ماه معتبر نیست.':importIssue||(!manualDate?'تاریخ گزارش را انتخاب کنید.':
+    beforeBase?(state.opening.openingDay?'تاریخ گزارش نباید پیش از تاریخ ابتدای دوره باشد.':'تاریخ گزارش باید پس از تاریخ مبنای ثبت‌شده باشد.'):mismatch?'تاریخ انتخابی با تاریخ درج‌شده در فایل‌های پرتفوی و حسابداری مطابقت ندارد.':invalidDate?'روز انتخاب‌شده برای این ماه معتبر نیست.':importIssue||(!manualDate?'تاریخ گزارش را انتخاب کنید.':
     !state.initialized?'برای محاسبه، یک بار مبنای مالی را در بخش زیر ثبت یا پشتیبان را بازیابی کنید. تاریخ انتخابی شما حفظ می‌شود.':staged.size===3?'سه فایل آماده پردازش هستند. تاریخ گزارش: '+date(manualDate):'فرمت XLSX · حداکثر ۸ مگابایت برای هر فایل');
 }
 async function submitFiles(){
@@ -786,25 +787,41 @@ function archiveDetails(row){
 function review(row){
   const fields={deposit:'سهم واریز سبد منتخب به ریال',withdrawal:'سهم برداشت سبد منتخب به ریال',
     reported_dividend:'مبلغ قابل افزودن به سود مرجع به ریال',dividend:'اثر افزایشی این سند در بررسی آخرین سود مجمع وارد می‌شود',
-    ledger_reconciliation:'مبنای دفتر این تاریخ بررسی شد'};
+    ledger_reconciliation:'مبنای دفتر این تاریخ بررسی شد',history_review:'سوابق سود نقدی دوره بررسی شد'};
   const items=row.pending.filter(r=>r.key);
   const dependent=row.pending.some(r=>!r.key);
   openDrawer('بررسی گزارش '+date(row.day),`<p class="inline-note warn">پیش از انتشار، تخصیص وجوه و سود نقدی را با اسناد تطبیق دهید. اگر سود قبلاً شناسایی شده یا در مانده نقدی نشسته است، مبلغ افزایشی را صفر وارد کنید.</p>
     ${row.pending.filter(r=>!r.key).map(r=>`<p class="inline-note warn">${esc(r.label)}</p>`).join('')}
-    <form id="reviewForm">${items.map(r=>`<fieldset class="review-entry"><legend>${ledgerKinds[r.kind]}</legend><p>${esc(r.label)}</p>
+    <form id="reviewForm">
+    ${items.some(r=>['deposit','withdrawal'].includes(r.kind))?'<div class="actions"><button type="button" class="button" id="zeroSelected">پیشنهاد صفر برای همه سهم‌های منتخب</button><span class="subtle small">فقط اگر جریان مربوط به کل سبد است؛ موارد منتخب را جداگانه اصلاح کنید.</span></div>':''}
+    ${items.map(r=>`<fieldset class="review-entry"><legend>${r.kind==='history_review'?'سوابق سود نقدی جامانده':ledgerKinds[r.kind]}</legend><p>${esc(r.label)}</p>
       ${Number(r.amount)>0?`<p class="subtle small">مبلغ سند ${bdi(rial(r.amount))} ریال</p>`:''}
       ${Number(r.amount)>0?`<label>${fields[r.kind]}<input class="field" dir="ltr" inputmode="numeric" name="amount-${r.key}" required></label>`:
       `<input type="hidden" name="amount-${r.key}" value="0"><p class="small subtle">${fields[r.kind]||''}</p>`}
       ${r.kind==='reported_dividend'?`<label>نوع رویداد<select class="field" name="treatment-${r.key}" required><option value="new">سود جدید</option><option value="ignore">قبلاً شناسایی شده یا در مانده نقد است</option>${r.prior?.length?'<option value="replace">اصلاح رویداد قبلی</option>':''}</select></label>
       ${r.prior?.length?`<label>رویداد قبلی برای اصلاح<select class="field" name="replaces-${r.key}"><option value="">انتخاب رویداد</option>${r.prior.map(x=>`<option value="${x.event}">${date(x.day)} · ${rial(x.amount)} ریال</option>`).join('')}</select></label>`:''}`:''}
+      ${r.kind==='history_review'?'<label>سوابق خارج از فایل روزانه (اختیاری؛ هر سطر: نماد | تاریخ شمسی شناسایی | سود گزارش‌شده ریال | مبلغ قابل افزودن ریال)<textarea class="field" id="historyRows" dir="auto" rows="4" placeholder="نماد | 1405/08/01 | مبلغ | مبلغ"></textarea></label><p class="small subtle">اگر سودی خارج از فایل نمانده، این کادر را خالی بگذارید و در بخش دلیل، تأیید بررسی را ثبت کنید.</p>':''}
       <label>دلیل یا شماره سند<textarea class="field" name="note-${r.key}" required minlength="5" maxlength="500"></textarea></label>
     </fieldset>`).join('')}
     ${items.length&&!dependent?'<button class="primary" type="submit">ثبت تأیید و محاسبه</button>':''}</form>`);
+  $('zeroSelected')?.addEventListener('click',()=>{
+    for(const item of items.filter(r=>['deposit','withdrawal'].includes(r.kind))){
+      const form=$('reviewForm');form.elements.namedItem('amount-'+item.key).value='0';
+      form.elements.namedItem('note-'+item.key).value='تأیید کاربر: جریان خارج از سبد منتخب';
+    }
+    toast('مقادیر پیشنهادی در فرم قرار گرفتند؛ پیش از ثبت، موارد منتخب را اصلاح کنید.');
+  });
   $('reviewForm').onsubmit=action(async e=>{
     e.preventDefault();
     if(dependent)return;
     const fd=new FormData(e.target);
     const entries=Object.fromEntries(items.map(r=>[r.key,{amount:fd.get('amount-'+r.key),note:fd.get('note-'+r.key),treatment:fd.get('treatment-'+r.key),replaces:fd.get('replaces-'+r.key)}]));
+    if(entries['initial-dividend-history']){
+      entries['initial-dividend-history'].history=$('historyRows').value.split(/\r?\n/).filter(v=>v.trim()).map(line=>{
+        const parts=line.split('|').map(v=>v.trim());if(parts.length!==4)throw Error('هر سطر سود نقدی باید چهار مقدار جداشده با | داشته باشد.');
+        const [symbol,day,reported,recognized]=parts;return {symbol,day,reported,recognized};
+      });
+    }
     const out=await api('/api/approve/'+row.import_id,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(entries)});
     $('drawer').close();
     await load({basis:'year',day:out.day});
@@ -828,7 +845,7 @@ function method(){
     ...(state.macro_reference&&Number(state.macro_reference)!==Number(base.index_ref)?[
       `شاخص ${short('1405/09/22')} در اکسل مرجع ${number(base.index_ref)} و در فایل شاخص ${number(state.macro_reference)} است. بازتولید تاریخی از عدد اکسل استفاده می‌کند.`]:[]),
     ...(!base.template?[`واریز و برداشت منتخب در مرجع به‌ترتیب از C17 و H16 گرفته شده‌اند. مقادیر جایگزین D17 و I16 به‌ترتیب ${rial(base.alternate?.[0])} و ${rial(base.alternate?.[1])} ریال‌اند.`,
-    'قاعده J57/J58، سود آخرین مجمع نوری، زپارس و توریل را کنار می‌گذارد. ستون P برای بررسی در جزئیات ردیف‌های مرجع محفوظ است.']:['جریان‌های نقدی بعد از تاریخ مبنا محاسبه می‌شوند. تخصیص سبد منتخب و سودهای نقدی نامشخص با تأیید کارشناس تعیین می‌شوند.']),
+    'قاعده J57/J58، سود آخرین مجمع نوری، زپارس و توریل را کنار می‌گذارد. ستون P برای بررسی در جزئیات ردیف‌های مرجع محفوظ است.']:['جریان‌های نقدی از زمان مبنای ثبت‌شده محاسبه می‌شوند. تخصیص سبد منتخب و سودهای نقدی نامشخص با تأیید کارشناس تعیین می‌شوند.']),
     'اگر سود نقدی در مانده کارگزاری آمده باشد، افزودن دوباره آن سود را بیش‌برآورد می‌کند. موارد جدید بر اساس اسناد بررسی می‌شوند.',
     ...(r.ledger_reconciliation?['تأیید اختلاف دفتر تجمعی در این تاریخ · '+r.ledger_reconciliation]:[]),
   ];

@@ -1,5 +1,5 @@
 import {InputError} from './xlsx.js';
-import {anchorDay,digestBytes,ir,clean,safeJson,parseDaily,valueReport,parseReference,decisionOn,referenceEvents} from './finance.js';
+import {anchorDay,digestBytes,ir,clean,jalali,safeJson,parseDaily,valueReport,parseReference,decisionOn,referenceEvents,beforeOpening,checkOpeningCash} from './finance.js';
 const stateKey='archive/catalog-v1.json.gz';
 const srcPath=hash=>'archive/original/'+hash+'.xlsx';
 const serialized=x=>JSON.stringify(x,safeJson);
@@ -74,8 +74,15 @@ async function recalculate(state){
     const diff=ledgerDifference(input,latestLedger,lastDay);
     const reconciliation=diff.length?await reconciliationKey(day,diff):null;
     const confirmed=reconciliation?decisionOn(decisions,reconciliation,day):null;
+    if(state.baseline.autoIndex){
+      for(const [id,event] of await referenceEvents((state.supplementalDividends||[]).filter(e=>e.day<=day)))
+        if(!events.has(id))events.set(id,event);
+    }
     const valuation=await valueReport(day,input,state.baseline,events,decisions,ids);
     const pending=valuation.pending;
+    if(state.baseline.autoIndex&&!state.historyReviewed&&day===sortedDays(state)[0]){
+      pending.push({key:'initial-dividend-history',kind:'history_review',amount:0,day,label:'تأیید سوابق سود نقدی پیش از نخستین گزارش: سود نقدی نمادهای خارج‌شده یا حذف‌شده از ستون آخرین سود مجمع را فقط در صورت داشتن سند وارد کنید.'});
+    }
     if(diff.length&&!confirmed)pending.push({key:reconciliation,kind:'ledger_reconciliation',amount:0,day,
       label:diff.length+' رکورد بخش مشترک گردش حساب با '+lastDay+' تفاوت دارد. فایل هماهنگ یا توضیح مستند ثبت کنید.'});
     if(blocker)pending.push({key:'',kind:'dependency',amount:0,day,label:'ابتدا گزارش بازِ '+blocker+' را بررسی کنید.'});
@@ -161,9 +168,14 @@ export async function importDocuments(bucket,state,etag,inputs,manualDay){
   try{
     body=await parseDaily(inputs,manualDay);
     if(state.baseline.template){
-      if(body.day<=state.baseline.date)throw new InputError('تاریخ گزارش باید پس از تاریخ مبنای ثبت‌شده باشد.');
-      const rows=body.raw.ledger.rows.filter(r=>r.day<=state.baseline.date&&r.kind!=='opening'&&r.kind!=='carry');
-      if(BigInt(rows.at(-1)?.cash??body.raw.ledger.opening)!==BigInt(state.baseline.cash))throw new InputError('مانده نقد در تاریخ مبنا با دفتر تجمعی حسابداری تطبیق ندارد.');
+      checkOpeningCash(state.baseline,body.day,body.raw.ledger);
+      if(state.baseline.autoIndex){
+        const date=Object.keys(body.index).filter(d=>beforeOpening(state.baseline,d)).sort().at(-1);
+        if(!date)throw new InputError('در فایل شاخص، مشاهده معتبری پیش از تاریخ ابتدای دوره موجود نیست.');
+        const value=body.index[date].value;
+        if(state.baseline.index!=null&&(date!==state.baseline.index_date||Number(value)!==Number(state.baseline.index)))throw new InputError('شاخص مبنای فایل جدید با شاخص ثبت‌شده متفاوت است؛ فایل شاخص همسان را وارد کنید.');
+        state.baseline.index=value;state.baseline.index_date=date;
+      }
     }else if(BigInt(body.raw.ledger.opening)!==BigInt(state.baseline.cash))
       throw new InputError('مانده افتتاحیه ورودی با مانده ثابت ابتدای سال برابر نیست.');
   }catch(error){
@@ -198,6 +210,23 @@ export async function approvals(bucket,state,etag,id,entries){
     const option=options.get(key), note=clean(entry?.note), amount=ir(entry?.amount);
     if(note.length<5||note.length>500)throw new InputError('برای هر تأیید، دلیل مستند بین ۵ تا ۵۰۰ نویسه لازم است.');
     if(amount<0||amount>BigInt(option.amount))throw new InputError('مبلغ تأییدشده باید بین صفر و مبلغ سند باشد.');
+    if(option.kind==='history_review'){
+      const records=entry.history||[];
+      if(!Array.isArray(records)||records.length>100)throw new InputError('حداکثر ۱۰۰ سابقه سود نقدی قابل ثبت است.');
+      const current=activeOf(d).input.holdings;
+      const seen=new Set(),supplemental=[];
+      for(const rec of records){
+        const symbol=clean(rec.symbol),key=symbol.replaceAll(' ','');
+        const date=jalali(rec.day),reported=ir(rec.reported),recognized=ir(rec.recognized);
+        if(!symbol||beforeOpening(state.baseline,date)||date>day||reported<=0n||recognized<0n||recognized>reported)
+          throw new InputError('سابقه سود نقدی باید داخل دوره و با مبلغ معتبر باشد.');
+        const token=key+'|'+reported;
+        if(seen.has(token)||current.some(h=>h.key===key&&BigInt(h.last_dividend||0)===reported))
+          throw new InputError('سابقه سود نقدی تکراری یا در فایل روزانه موجود است: '+symbol);
+        seen.add(token);supplemental.push({symbol,key,day:date,reported,amount:recognized,note,source:'سابقه تکمیلی تأییدشده'});
+      }
+      state.supplementalDividends=supplemental;state.historyReviewed=true;
+    }
     const eventDay=['deposit','withdrawal','dividend'].includes(option.kind)?option.day:day;
     const decided={amount,note,day:eventDay,source:'تأیید کارشناس'};
     if(option.kind==='reported_dividend'){
@@ -333,7 +362,7 @@ export function backupPreview(payload,state){
   const entries=payload?.state;
   if(entries?.schema!==1||!entries.days||!entries.baseline||!payload.originals)
     throw new InputError('ساختار نسخه پشتیبان نبض سرمایه معتبر نیست.');
-  if(entries.baseline.date!==state.baseline.date||String(entries.baseline.index)!==String(state.baseline.index)||
+  if(entries.baseline.date!==state.baseline.date||(String(entries.baseline.index)!==String(state.baseline.index)&&!(entries.baseline.autoIndex&&state.baseline.autoIndex&&(entries.baseline.index==null||state.baseline.index==null)))||
       String(entries.baseline.cash)!==String(state.baseline.cash))
     throw new InputError('مبنای نسخه پشتیبان با سال مالی فعال یکسان نیست.');
   if(Boolean(entries.baseline.template)!==Boolean(state.baseline.template)||entries.baseline.template&&entries.baseline.source?.sha256!==state.baseline.source?.sha256)throw new InputError('قالب مبنای پشتیبان با مبنای فعال یکسان نیست.');
@@ -351,6 +380,7 @@ export async function mergeArchive(bucket,state,etag,payload){
   const summary=backupPreview(payload,state);
   const archives=payload.state;
   if(!summary.count)return summary;
+  if(state.baseline.autoIndex&&state.baseline.index==null&&archives.baseline.index!=null){state.baseline.index=archives.baseline.index;state.baseline.index_date=archives.baseline.index_date;}
   // Validate all archival files before publishing a merged catalog.
   const verified=new Map();
   for(const hash of allFiles(archives)){
@@ -387,6 +417,7 @@ export async function mergeArchive(bucket,state,etag,payload){
       state.decisions[a.key]=[...existingDecisions,a.decision].sort((a,b)=>a.day.localeCompare(b.day));
     state.approvals.push({...a,import:relink.get(a.import)??null});
   }
+  if(state.baseline.autoIndex&&!state.historyReviewed&&archives.historyReviewed){state.historyReviewed=true;state.supplementalDividends=archives.supplementalDividends||[];}
   await recalculate(state);
   for(const [hash,bytes] of verified)await bucket.put(srcPath(hash),bytes);
   for(const [hash,index] of Object.entries(payload.indexes||{}))
@@ -432,10 +463,10 @@ export function evaluationView(state,requested,rev,basis){
   if(!view.selected)return view;
   const end=view.selected.day;
   if(!basis||basis==='year'){
-    view.evaluation={basis:'year',start:state.baseline.date,end,days:evaluationOrdinal(end)-evaluationOrdinal(state.baseline.date)};
+    view.evaluation={basis:'year',start:state.baseline.date,end,days:evaluationOrdinal(end)-evaluationOrdinal(state.baseline.date)+(state.baseline.openingDay?1:0)};
     return view;
   }
-  if(basis===state.baseline.date)return evaluationView(state,requested,rev,'year');
+  if(basis===state.baseline.date&&!state.days[basis])return evaluationView(state,requested,rev,'year');
   if(!/^1405\/\d{2}\/\d{2}$/.test(basis)||basis>end)
     periodFailure('تاریخ مبنا باید در سال مالی و حداکثر برابر تاریخ گزارش باشد.');
   const record=state.days[basis];
